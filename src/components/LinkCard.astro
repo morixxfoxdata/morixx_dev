@@ -1,0 +1,18 @@
+---
+interface Props {
+  url: string;
+  title: string;
+}
+
+const { url, title } = Astro.props;
+const domain = new URL(url).hostname;
+const faviconUrl = `https://www.google.com/s2/favicons?domain=${domain}&sz=32`;
+---
+
+<a href={url} target="_blank" rel="noopener noreferrer" class="link-card not-prose">
+  <img src={faviconUrl} alt="" width="20" height="20" class="link-card-icon" loading="lazy" />
+  <span class="link-card-content">
+    <span class="link-card-title">{title}</span>
+    <span class="link-card-domain">{domain}</span>
+  </span>
+</a>
