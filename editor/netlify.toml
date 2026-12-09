@@ -2,6 +2,9 @@
   command = "npm ci --prefix .. && npm run build"
   publish = "dist"
   functions = "netlify/functions"
+  # エディタに関わるファイルが変わったときだけビルドする（終了コード 0 でビルドを省く）。記事（src/blog、src/assets、public/images）だけの変更では省く。
+  # 前回ビルドしたコミットが無い・同じ・辿れないときは条件が成り立たずビルドする
+  ignore = 'test -n "$CACHED_COMMIT_REF" && test "$CACHED_COMMIT_REF" != "$COMMIT_REF" && git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- :/editor :/src/components :/src/layouts :/src/pages :/src/styles :/src/schema.ts :/src/content.config.ts :/astro.config.mjs :/package.json :/package-lock.json :/public ":(top,exclude)public/images"'
 
 [build.environment]
   NODE_VERSION = "24"
