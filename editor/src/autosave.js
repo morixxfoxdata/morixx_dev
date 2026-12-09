@@ -16,7 +16,7 @@ const run = async (mode, fn) => {
   });
 };
 
-export const autosaveKey = (path, baseCommit) => `${path}@${baseCommit}`;
+const autosaveKey = (path, baseCommit) => `${path}@${baseCommit}`;
 
 // record: { text, images: [{ path, bytes, width, height }] }
 export const putAutosave = (path, baseCommit, record) => run('readwrite', (s) => s.put({ ...record, key: autosaveKey(path, baseCommit), path, baseCommit, savedAt: Date.now() }));

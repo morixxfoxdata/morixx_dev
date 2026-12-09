@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // 公開の段階。表示は CI待ち / ビルド中 / 公開済み / 失敗 の4つにまとめる
 export const PHASE_LABEL = { committing: 'CI待ち', ci: 'CI待ち', merging: 'CI待ち', deploying: 'ビルド中', verifying: 'ビルド中', published: '公開済み', failed: '失敗' };
 
-export async function waitForCheck(repo, sha, { name = BUILD_CHECK, interval = 5000, appearTimeout = 180_000, timeout = 1_200_000, wait = sleep, now = Date.now } = {}) {
+async function waitForCheck(repo, sha, { name = BUILD_CHECK, interval = 5000, appearTimeout = 180_000, timeout = 1_200_000, wait = sleep, now = Date.now } = {}) {
   const start = now();
   for (;;) {
     const runs = await repo.checkRuns(sha, name);

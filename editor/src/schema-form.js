@@ -40,7 +40,7 @@ export function toInput(field, value) {
 }
 
 // 入力欄の値 → YAML の値（undefined はキーを消す）
-export function fromInput(field, input) {
+function fromInput(field, input) {
   switch (field.kind) {
     case 'string': return input === '' && field.optional ? undefined : input;
     case 'date': return input ? new Date(`${input}T00:00:00Z`) : undefined;

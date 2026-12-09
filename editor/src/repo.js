@@ -1,7 +1,7 @@
 // GitHub の Git Data API をサーバーの中継（/api/github）越しに呼ぶ
 import { REPO } from './config.js';
 
-export class GitHubError extends Error {
+class GitHubError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;

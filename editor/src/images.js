@@ -1,5 +1,5 @@
 // 画像はコミット前にブラウザで縮小・再エンコードする（長辺 2400px まで。再エンコードで位置情報などのメタデータも落ちる）
-export const MAX_EDGE = 2400;
+const MAX_EDGE = 2400;
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg' };
 const TYPE = Object.fromEntries(Object.entries(EXT).map(([t, e]) => [e, t]));
 

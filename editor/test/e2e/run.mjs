@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import { PNG } from 'pngjs';
 import { REPO } from '../../src/config.js';
+import { seal, SESSION_COOKIE } from '../../netlify/lib/session.mjs';
 import { startDev, openBrowser, gh, ORIGIN, OUT } from './lib.mjs';
 
 const SLUG = `test-e2e-${Date.now().toString(36)}`;
@@ -75,6 +76,15 @@ try {
   await waitStatus(/変更はありません/);
   check('変更なしの保存ではコミットが増えない', (await refSha()) === first);
 
+  // frontmatter が zod の検査に通らないときは保存しない
+  const pubDate = await page.locator('#fm-pubDate').inputValue();
+  await page.locator('#fm-pubDate').fill('');
+  await page.getByRole('button', { name: '下書き保存' }).click();
+  await waitStatus(/保存できません/);
+  log(`status: ${(await status()).split('\n').slice(0, 2).join(' / ')}`);
+  check('検査に通らない記事は保存されない', (await refSha()) === first);
+  await page.locator('#fm-pubDate').fill(pubDate);
+
   // 3. 自動保存は IndexedDB にだけ入り、再読み込み後に復元できる
   await typeInBody('自動保存の確認用テキスト');
   await page.waitForTimeout(1500);
@@ -127,6 +137,14 @@ try {
   log(`draft branch log (newest first):\n  ${history.join('\n  ')}`);
   check('ブランチの履歴は明示的な保存と再現用のコミットだけ（自動保存のコミットはない）', history[0].endsWith('別のタブでの保存を再現') && history[1].includes('の下書きを保存') && !history[2]?.includes('下書き'));
   check('画面にスクリプトエラーがない', errors.length === 0, errors.join(' | '));
+
+  // 許可リストにないユーザーのセッションは、本物の GitHub トークンを持っていても netlify dev 上の関数で 403 になる
+  const stranger = `${SESSION_COOKIE}=${seal({ kind: 'app', uid: 1, login: 'someone-else', token: TOKEN, exp: Date.now() + 3600e3 })}`;
+  const denied = [
+    await fetch(`${ORIGIN}/api/github`, { method: 'POST', headers: { cookie: stranger, 'x-editor': '1', 'content-type': 'application/json' }, body: JSON.stringify({ method: 'GET', path: `/repos/${REPO}/git/ref/heads/main` }) }),
+    await fetch(`${ORIGIN}/api/deploy-status`, { headers: { cookie: stranger } }),
+  ];
+  check('許可されていないユーザーは中継とデプロイ状況で 403', denied.every((r) => r.status === 403), denied.map((r) => r.status).join(', '));
 } catch (e) {
   failures++;
   log(`ERROR ${e.stack}`);

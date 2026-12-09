@@ -18,7 +18,7 @@ function Dialog({ title, children, onClose, onSubmit, submitLabel, busy }) {
 
 // MDX の属性値。二重引用符を含むときは式にする
 const attr = (name, value) => (value.includes('"') ? `${name}={${JSON.stringify(value)}}` : `${name}="${value}"`);
-export const linkCardTag = (url, title) => `<LinkCard ${attr('url', url)} ${attr('title', title)} />`;
+const linkCardTag = (url, title) => `<LinkCard ${attr('url', url)} ${attr('title', title)} />`;
 
 export function LinkCardDialog({ onInsert, onClose }) {
   const [url, setUrl] = useState('');
