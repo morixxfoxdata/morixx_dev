@@ -6,6 +6,10 @@ import deployStatus from '../../netlify/functions/deploy-status.mjs';
 import auth from '../../netlify/functions/auth.mjs';
 import oauthApp from '../../netlify/functions/oauth-app.mjs';
 import { seal, SESSION_COOKIE, unseal } from '../../netlify/lib/session.mjs';
+import { createRepo } from '../../src/repo.js';
+import { listArticles, openArticle, saveDraft } from '../../src/drafts.js';
+import { publish } from '../../src/publish.js';
+import { FakeGitHub } from './fake-github.mjs';
 
 const ALLOWED = 1001;
 const OTHER = 2002;
@@ -128,6 +132,22 @@ test('公開用のプルリクエストは draft/<slug> から main へのもの
   ];
   for (const r of denied) assert.equal((await github(r)).status, 403);
   assert.equal(calls.length, 0);
+});
+
+test('エディタの一覧・保存・公開（作り直しを含む）が送る要求は、すべて中継の許可リストを通る', async () => {
+  const gh = new FakeGitHub({ 'src/blog/old.mdx': '---\ntitle: "t"\n---\n' });
+  gh.onPush = (ref, sha) => { if (ref.startsWith('draft/')) gh.checks.set(sha, [{ status: 'completed', conclusion: 'success', html_url: 'u' }]); };
+  let moved = false;
+  gh.onCheckPoll = () => { if (!moved) moved = gh.commitDirect('main', { 'other.txt': 'x' }); };
+  const sent = [];
+  const repo = createRepo((method, path, body) => { sent.push({ method, path, body }); return gh.request(method, path, body); });
+  await listArticles(repo);
+  await saveDraft(repo, await openArticle(repo, 'my-post'), '---\ntitle: "n"\n---\n', [{ path: 'src/assets/my-post/a.png', bytes: new Uint8Array([1, 2]) }], 'n');
+  assert.equal((await publish(repo, { slug: 'my-post', title: 'n', check: { interval: 0, wait: async () => {} } })).kind, 'merged');
+  assert.ok(sent.some((s) => s.method === 'PUT') && sent.filter((s) => s.method === 'POST' && s.path === '/git/commits').length === 3);
+
+  const cookie = session(ALLOWED);
+  for (const s of sent) assert.equal((await github(api(`${R}${s.path}`, { cookie, method: s.method, body: s.body }))).status, 200, `${s.method} ${s.path}`);
 });
 
 test('期限切れ間近のトークンは中継せず 401 token_expired を返す', async () => {
