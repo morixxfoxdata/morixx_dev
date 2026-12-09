@@ -28,3 +28,6 @@ pnpm-debug.log*
 
 # Plan files (optional - remove if you want to track plans)
 plans/
+
+# Throwaway experiments
+experiments/

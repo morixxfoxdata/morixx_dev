@@ -1,6 +1,7 @@
 ---
 import { getCollection, render } from "astro:content";
 import PostLayout from '../../layouts/PostLayout.astro';
+import LinkCard from '../../components/LinkCard.astro';
 
 export async function getStaticPaths() {
   const posts = await getCollection('blog', ({ data }) => import.meta.env.DEV || !data.draft);
@@ -23,5 +24,5 @@ const { Content, headings } = await render(post);
   image={post.data.image}
   headings={headings}
 >
-  <Content />
+  <Content components={{ LinkCard }} />
 </PostLayout>
