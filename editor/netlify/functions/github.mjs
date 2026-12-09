@@ -5,7 +5,9 @@ import { json, requireUser } from '../lib/session.mjs';
 const R = `/repos/${REPO}`;
 const SHA = '[0-9a-f]{40}';
 const REF = '(?:main|draft/[a-z0-9-]+)';
-// [メソッド, パス, 本文の検査]。エディタが使う API だけを通す
+const DRAFT = /^draft\/[a-z0-9-]+$/;
+const DRAFT_HEAD = new RegExp(`^${REPO.split('/')[0]}:draft/[a-z0-9-]+$`);
+// [メソッド, パス, 本文とクエリの検査]。エディタが使う API だけを通す。main はプルリクエストのマージでしか動かせない
 const ALLOW = [
   ['GET', `${R}/git/ref/heads/${REF}`],
   ['GET', `${R}/git/matching-refs/heads/draft/`],
@@ -18,10 +20,13 @@ const ALLOW = [
   ['POST', `${R}/git/trees`],
   ['POST', `${R}/git/commits`],
   ['POST', `${R}/git/refs`, (b) => /^refs\/heads\/draft\/[a-z0-9-]+$/.test(b?.ref)],
-  // main は早送り（force: false）でしか動かせない
-  ['PATCH', `${R}/git/refs/heads/${MAIN}`, (b) => b?.force === false],
   ['PATCH', `${R}/git/refs/heads/draft/[a-z0-9-]+`],
   ['DELETE', `${R}/git/refs/heads/draft/[a-z0-9-]+`],
+  // 公開用のプルリクエストは draft/<slug> から main へのものだけ探し、作る
+  ['GET', `${R}/pulls`, (b, q) => [...q.keys()].sort().join() === 'base,head' && q.get('base') === MAIN && DRAFT_HEAD.test(q.get('head'))],
+  ['POST', `${R}/pulls`, (b) => b?.base === MAIN && DRAFT.test(b?.head)],
+  // マージは検査したコミットを sha で指定した squash だけ
+  ['PUT', `${R}/pulls/[0-9]+/merge`, (b) => new RegExp(`^${SHA}$`).test(b?.sha) && b?.merge_method === 'squash'],
 ].map(([method, path, check]) => ({ method, re: new RegExp(`^${path}$`), check }));
 
 // 本文 { method, path, body } で GitHub API を1回呼び、{ status, data } を返す。
@@ -35,9 +40,9 @@ export default async (req) => {
   let call;
   try { call = await req.json(); } catch { return json(400, { error: '本文が JSON ではありません' }); }
   const { method, path, body } = call ?? {};
-  const [pathname] = String(path).split('?');
+  const [pathname, ...search] = String(path).split('?');
   const rule = ALLOW.find((r) => r.method === method && r.re.test(pathname));
-  if (!rule || (rule.check && !rule.check(body))) return json(403, { error: `許可されていない API です: ${method} ${pathname}` });
+  if (!rule || (rule.check && !rule.check(body, new URLSearchParams(search.join('?'))))) return json(403, { error: `許可されていない API です: ${method} ${pathname}` });
 
   const res = await fetch(`https://api.github.com${path}`, {
     method,

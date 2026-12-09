@@ -1,12 +1,30 @@
-// GitHub の Git Data API をサーバーの中継（/api/github）越しに呼ぶ
+// GitHub の Git Data API とプルリクエストの API をサーバーの中継（/api/github）越しに呼ぶ
 import { REPO } from './config.js';
 
+const OWNER = REPO.split('/')[0];
+
+// GitHub の拒否を原因ごとに分ける。kind: 'rule'（ruleset 違反）| 'permission'（App の権限不足）| 'refused'（マージの拒否）| 'http'
+const describe = (status, data, refused) => {
+  const raw = String(data?.message ?? data?.error ?? `HTTP ${status}`).replace(/\s+/g, ' ').trim();
+  if (/Repository rule violations/i.test(raw)) return ['rule', `リポジトリのルール（ruleset）に拒否されました: ${raw}`];
+  if (/Resource not accessible by integration/i.test(raw)) return ['permission', `GitHub App にこの操作の権限がありません。App の Repository permissions（Contents、Checks、Pull requests）を確認してください: ${raw}`];
+  if (refused) return ['refused', `${refused}: ${raw}`];
+  return ['http', raw];
+};
+
 class GitHubError extends Error {
-  constructor(status, message) {
+  constructor(status, data, refused) {
+    const [kind, message] = describe(status, data, refused);
     super(message);
     this.status = status;
+    this.kind = kind;
   }
 }
+
+const MERGE_REFUSED = {
+  405: 'GitHub がプルリクエストのマージを拒否しました',
+  409: '検査したコミットの後に下書きブランチが更新されたため、マージを止めました',
+};
 
 const toBase64 = (bytes) => {
   let s = '';
@@ -19,21 +37,21 @@ const fromBase64 = (b64) => Uint8Array.from(atob(b64.replace(/\n/g, '')), (c) =>
 export function createRepo(request) {
   const call = async (method, path, body) => {
     const { status, data } = await request(method, path, body);
-    if (status >= 400) throw new GitHubError(status, data?.message ?? data?.error ?? `HTTP ${status}`);
+    if (status >= 400) throw new GitHubError(status, data);
     return data;
   };
-  // 422 は「早送りでない」「既に存在する」「存在しない」のいずれも、他で更新された印として扱う
+  // 「早送りでない」「既に存在する」「存在しない」の 422 だけを、他で更新された印（衝突）として false を返す。ルール違反や権限不足は投げる
   const refWrite = async (method, path, body) => {
     const { status, data } = await request(method, path, body);
-    if (status === 422) return false;
-    if (status >= 400) throw new GitHubError(status, data?.message ?? `HTTP ${status}`);
+    if (status === 422 && /not a fast forward|already exists|does not exist/i.test(data?.message ?? '')) return false;
+    if (status >= 400) throw new GitHubError(status, data);
     return true;
   };
   return {
     async getRef(branch) {
       const { status, data } = await request('GET', `/git/ref/heads/${branch}`);
       if (status === 404) return null;
-      if (status >= 400) throw new GitHubError(status, data?.message);
+      if (status >= 400) throw new GitHubError(status, data);
       return data.object.sha;
     },
     async draftBranches() {
@@ -57,6 +75,17 @@ export function createRepo(request) {
     updateRef: (branch, sha, force) => refWrite('PATCH', `/git/refs/heads/${branch}`, { sha, force }),
     deleteRef: (branch) => call('DELETE', `/git/refs/heads/${branch}`),
     mergeBase: async (a, b) => (await call('GET', `/compare/${a}...${b}`)).merge_base_commit.sha,
+    async findPull(head, base) {
+      const pulls = await call('GET', `/pulls?${new URLSearchParams({ head: `${OWNER}:${head}`, base })}`);
+      return pulls[0]?.number ?? null;
+    },
+    createPull: async (head, base, title) => (await call('POST', '/pulls', { head, base, title })).number,
+    // sha が head の先端のときだけマージさせ、main にできたコミットを返す
+    async mergePull(number, sha, title) {
+      const { status, data } = await request('PUT', `/pulls/${number}/merge`, { sha, merge_method: 'squash', commit_title: title, commit_message: '' });
+      if (status >= 400) throw new GitHubError(status, data, MERGE_REFUSED[status]);
+      return data.sha;
+    },
     checkRuns: async (sha, name) => (await call('GET', `/commits/${sha}/check-runs?check_name=${encodeURIComponent(name)}`)).check_runs.map(({ status, conclusion, html_url }) => ({ status, conclusion, url: html_url })),
   };
 }

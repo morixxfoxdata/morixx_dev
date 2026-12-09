@@ -6,6 +6,10 @@ import deployStatus from '../../netlify/functions/deploy-status.mjs';
 import auth from '../../netlify/functions/auth.mjs';
 import oauthApp from '../../netlify/functions/oauth-app.mjs';
 import { seal, SESSION_COOKIE, unseal } from '../../netlify/lib/session.mjs';
+import { createRepo } from '../../src/repo.js';
+import { listArticles, openArticle, saveDraft } from '../../src/drafts.js';
+import { publish } from '../../src/publish.js';
+import { FakeGitHub } from './fake-github.mjs';
 
 const ALLOWED = 1001;
 const OTHER = 2002;
@@ -75,12 +79,75 @@ test('許可ユーザーでも許可リスト外の API は 403', async () => {
     api('//evil.example/repos/morixxfoxdata/morixx_dev/git/ref/heads/main', { cookie }),
     api(`${R}/git/refs/heads/main`, { cookie, method: 'DELETE' }),
     api(`${R}/git/refs/heads/main`, { cookie, method: 'PATCH', body: { sha: 'a'.repeat(40), force: true } }),
+    // main はプルリクエストのマージでしか動かさない。早送りでも直接の更新は通さない
+    api(`${R}/git/refs/heads/main`, { cookie, method: 'PATCH', body: { sha: 'a'.repeat(40), force: false } }),
     api(`${R}/git/refs`, { cookie, method: 'POST', body: { ref: 'refs/heads/main', sha: 'a'.repeat(40) } }),
   ];
   for (const r of denied) assert.equal((await github(r)).status, 403);
   // x-editor ヘッダーのない要求（別サイトからのフォーム送信など）は通さない
   assert.equal((await github(api(`${R}/git/ref/heads/main`, { cookie, headers: {} }))).status, 400);
   assert.equal(calls.length, 0);
+});
+
+test('公開用のプルリクエストは draft/<slug> から main へのものだけ探し、作り、sha 指定の squash でだけマージできる', async () => {
+  const cookie = session(ALLOWED);
+  const sha = 'a'.repeat(40);
+  const allowed = [
+    api(`${R}/pulls?head=morixxfoxdata%3Adraft%2Fmy-post&base=main`, { cookie }),
+    api(`${R}/pulls?base=main&head=morixxfoxdata:draft/my-post`, { cookie }),
+    api(`${R}/pulls`, { cookie, method: 'POST', body: { head: 'draft/my-post', base: 'main', title: 't' } }),
+    api(`${R}/pulls/12/merge`, { cookie, method: 'PUT', body: { sha, merge_method: 'squash', commit_title: 't', commit_message: '' } }),
+  ];
+  for (const r of allowed) assert.equal((await github(r)).status, 200);
+  assert.deepEqual(calls.map((c) => `${c.init.method} ${c.url}`), [
+    `GET https://api.github.com${R}/pulls?head=morixxfoxdata%3Adraft%2Fmy-post&base=main`,
+    `GET https://api.github.com${R}/pulls?base=main&head=morixxfoxdata:draft/my-post`,
+    `POST https://api.github.com${R}/pulls`,
+    `PUT https://api.github.com${R}/pulls/12/merge`,
+  ]);
+
+  calls = [];
+  const denied = [
+    api(`${R}/pulls`, { cookie }),
+    api(`${R}/pulls?state=all`, { cookie }),
+    api(`${R}/pulls?head=morixxfoxdata:draft/my-post`, { cookie }),
+    api(`${R}/pulls?head=morixxfoxdata:draft/my-post&base=draft/x`, { cookie }),
+    api(`${R}/pulls?head=morixxfoxdata:feature/x&base=main`, { cookie }),
+    api(`${R}/pulls?head=someone:draft/my-post&base=main`, { cookie }),
+    api(`${R}/pulls?head=morixxfoxdata:draft/my-post&base=main&state=all`, { cookie }),
+    api(`${R}/pulls?head=morixxfoxdata:draft/my-post&base=main&base=x`, { cookie }),
+    api(`${R}/pulls?head=morixxfoxdata:draft/my-post&base=main?x=1`, { cookie }),
+    api(`${R}/pulls/12`, { cookie }),
+    api(`${R}/pulls`, { cookie, method: 'POST', body: { head: 'draft/my-post', base: 'draft/other', title: 't' } }),
+    api(`${R}/pulls`, { cookie, method: 'POST', body: { head: 'feature/x', base: 'main', title: 't' } }),
+    api(`${R}/pulls`, { cookie, method: 'POST', body: { head: 'xdraft/my-post', base: 'main', title: 't' } }),
+    api(`${R}/pulls`, { cookie, method: 'POST', body: { head: 'draft/my-post\nx', base: 'main', title: 't' } }),
+    api(`${R}/pulls`, { cookie, method: 'POST', body: { head: 'someone:draft/my-post', base: 'main', title: 't' } }),
+    api(`${R}/pulls/12/merge`, { cookie, method: 'PUT', body: { merge_method: 'squash' } }),
+    api(`${R}/pulls/12/merge`, { cookie, method: 'PUT', body: { sha, merge_method: 'merge' } }),
+    api(`${R}/pulls/12/merge`, { cookie, method: 'PUT', body: { sha: 'zz', merge_method: 'squash' } }),
+    api(`${R}/pulls/x/merge`, { cookie, method: 'PUT', body: { sha, merge_method: 'squash' } }),
+    api(`${R}/pulls/12`, { cookie, method: 'PATCH', body: { state: 'closed' } }),
+    api(`${R}/pulls/12/merge`, { cookie: session(OTHER), method: 'PUT', body: { sha, merge_method: 'squash' } }),
+  ];
+  for (const r of denied) assert.equal((await github(r)).status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test('エディタの一覧・保存・公開（作り直しを含む）が送る要求は、すべて中継の許可リストを通る', async () => {
+  const gh = new FakeGitHub({ 'src/blog/old.mdx': '---\ntitle: "t"\n---\n' });
+  gh.onPush = (ref, sha) => { if (ref.startsWith('draft/')) gh.checks.set(sha, [{ status: 'completed', conclusion: 'success', html_url: 'u' }]); };
+  let moved = false;
+  gh.onCheckPoll = () => { if (!moved) moved = gh.commitDirect('main', { 'other.txt': 'x' }); };
+  const sent = [];
+  const repo = createRepo((method, path, body) => { sent.push({ method, path, body }); return gh.request(method, path, body); });
+  await listArticles(repo);
+  await saveDraft(repo, await openArticle(repo, 'my-post'), '---\ntitle: "n"\n---\n', [{ path: 'src/assets/my-post/a.png', bytes: new Uint8Array([1, 2]) }], 'n');
+  assert.equal((await publish(repo, { slug: 'my-post', title: 'n', check: { interval: 0, wait: async () => {} } })).kind, 'merged');
+  assert.ok(sent.some((s) => s.method === 'PUT') && sent.filter((s) => s.method === 'POST' && s.path === '/git/commits').length === 3);
+
+  const cookie = session(ALLOWED);
+  for (const s of sent) assert.equal((await github(api(`${R}${s.path}`, { cookie, method: s.method, body: s.body }))).status, 200, `${s.method} ${s.path}`);
 });
 
 test('期限切れ間近のトークンは中継せず 401 token_expired を返す', async () => {

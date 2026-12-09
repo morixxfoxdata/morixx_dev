@@ -1,5 +1,6 @@
 // 公開。main の先端を親に、main のツリーへこの記事のファイルだけを重ねた1コミットを作り、
-// 下書きブランチに置いて build チェックの成功を待ってから main を早送りする
+// 下書きブランチに置いて build チェックの成功を待ってから、そのブランチのプルリクエストを main にマージする
+// （main は ruleset でプルリクエスト経由でしか更新できない）
 import { BUILD_CHECK, MAIN } from './config.js';
 import { draftBranch, isArticleFile } from './drafts.js';
 
@@ -37,6 +38,7 @@ const bySha = (files, slug) => Object.fromEntries(files.filter((f) => isArticleF
 // target は通常 main。テストでは使い捨てのブランチを渡す
 export async function publish(repo, { slug, title, target = MAIN, onPhase = () => {}, check = {}, attempts = 3 }) {
   const branch = draftBranch(slug);
+  const message = `docs: 記事「${title}」を公開`;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     onPhase({ kind: 'committing' });
     const [draftTip, targetTip] = await Promise.all([repo.getRef(branch), repo.getRef(target)]);
@@ -54,7 +56,7 @@ export async function publish(repo, { slug, title, target = MAIN, onPhase = () =
 
     const tree = await repo.createTree(targetCommit.tree, Object.entries(draftFiles).map(([path, sha]) => ({ path, sha })));
     if (tree === targetCommit.tree) return { kind: 'nochange' };
-    const commit = await repo.createCommit(`docs: 記事「${title}」を公開`, tree, [targetTip]);
+    const commit = await repo.createCommit(message, tree, [targetTip]);
     // 自分の下書きブランチなので置き換えてよい。ただし読んだ後に他で保存されていたら止める
     if ((await repo.getRef(branch)) !== draftTip) throw new PublishError('conflict', '公開の準備中に下書きが別の場所で保存されました');
     await repo.updateRef(branch, commit, true);
@@ -63,13 +65,15 @@ export async function publish(repo, { slug, title, target = MAIN, onPhase = () =
     await waitForCheck(repo, commit, check);
 
     onPhase({ kind: 'merging', sha: commit });
-    if (await repo.updateRef(target, commit, false)) {
-      await repo.deleteRef(branch);
-      return { kind: 'merged', sha: commit };
-    }
-    // 公開先が先に進んでいたので、新しい先端の上で作り直す
+    const pull = (await repo.findPull(branch, target)) ?? (await repo.createPull(branch, target, message));
+    // 検査の間に公開先が進んでいたら、新しい先端の上で作り直す
+    if ((await repo.getRef(target)) !== targetTip) continue;
+    // 親が公開先の先端なので、squash の結果は検査したツリーと同じになる。sha で、検査したコミットが head のときだけマージさせる
+    const merged = await repo.mergePull(pull, commit, message);
+    await repo.deleteRef(branch);
+    return { kind: 'merged', sha: merged };
   }
-  throw new PublishError('failed', `公開先（${target}）の更新が ${attempts} 回続けて競合しました`);
+  throw new PublishError('failed', `公開先（${target}）が ${attempts} 回続けて先に進んだため、公開できませんでした`);
 }
 
 // Netlify のデプロイが ready になり、記事ページが 200 で（更新なら新しいタイトルで）返るまで待つ

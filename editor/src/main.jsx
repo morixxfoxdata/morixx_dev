@@ -9,6 +9,10 @@ import { Editor } from './ui/Editor.jsx';
 import { NewArticleDialog } from './ui/Dialogs.jsx';
 import './editor.css';
 
+// Netlify は関数の 302 にリクエストのクエリを付け直すため、ログインのコールバック（?code=…&state=…）から '/' に戻ると
+// 認可コードがアドレスバーに残る。画面はクエリを使わないので、最初の描画と通信の前に消す（ハッシュは残す）
+if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+
 const fields = fieldsOf(blogSchema);
 const repo = createRepo(browserRequest);
 const renderer = createRenderer();

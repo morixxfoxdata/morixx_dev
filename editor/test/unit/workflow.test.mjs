@@ -71,29 +71,87 @@ test('一覧は main の記事と下書きを合わせ、main 上の draft: true
   ]);
 });
 
-test('公開: main の先端を親にした1コミットを build 成功後に早送りし、下書きブランチを消す', async () => {
+// 本番で起きた不具合の再現: main には ruleset があり、PATCH での直接の更新はルール違反の 422 になる
+test('main を直接更新すると ruleset に拒否され、衝突（false）ではなくルール違反のエラーになる', async () => {
+  const { gh, repo } = setup();
+  const tip = gh.refs.get('main');
+  const next = await repo.createCommit('m', gh.commitOf('main').tree, [tip]);
+  await assert.rejects(repo.updateRef('main', next, false), (e) => e.kind === 'rule' && e.message.includes('Changes must be made through a pull request'));
+  assert.equal(gh.refs.get('main'), tip);
+});
+
+const publishRecorded = async (repo, opts = {}) => {
+  const phases = [];
+  const tested = [];
+  const run = publish(repo, { slug: 'x', title: '新記事', check: instantCheck, ...opts, onPhase: (p) => { phases.push(p.kind); if (p.kind === 'ci') tested.push(p.sha); } });
+  return { run, phases, tested };
+};
+
+test('公開: main は直接動かさず、build が通ったコミットのプルリクエストを squash でマージし、下書きブランチを消す', async () => {
   const { gh, repo } = await savedNewArticle();
   ciPasses(gh);
   const mainBefore = gh.refs.get('main');
-  const phases = [];
-  const r = await publish(repo, { slug: 'x', title: '新記事', onPhase: (p) => phases.push(p.kind), check: instantCheck });
+  const { run, phases, tested } = await publishRecorded(repo);
+  const r = await run;
   assert.equal(r.kind, 'merged');
   assert.equal(gh.refs.get('main'), r.sha);
   assert.deepEqual(gh.commitOf('main').parents, [mainBefore]);
+  assert.equal(gh.commitOf('main').tree, gh.objects.get(tested[0]).tree);
+  assert.equal(gh.commitOf('main').message, 'docs: 記事「新記事」を公開');
   assert.deepEqual(Object.keys(gh.filesOf('main')).sort(), ['astro.config.mjs', 'src/assets/x/a.png', 'src/blog/old.mdx', 'src/blog/x.mdx']);
+  assert.deepEqual(gh.pulls.map(({ head, base, title, merged }) => ({ head, base, title, merged })), [{ head: 'draft/x', base: 'main', title: 'docs: 記事「新記事」を公開', merged: true }]);
   assert.equal(gh.refs.has(draftBranch('x')), false);
   assert.deepEqual(phases, ['committing', 'ci', 'merging']);
 });
 
-test('公開: CI 待ちの間に main が進んだら、新しい先端の上で作り直す', async () => {
+test('公開: CI 待ちの間に main が進んだら、新しい先端の上で作り直し、同じプルリクエストでマージする', async () => {
   const { gh, repo } = await savedNewArticle();
   ciPasses(gh);
   let moved;
   gh.onCheckPoll = () => { if (!moved) moved = gh.commitDirect('main', { 'other.txt': 'x' }); };
-  const r = await publish(repo, { slug: 'x', title: '新記事', check: instantCheck });
+  const { run, phases, tested } = await publishRecorded(repo);
+  const r = await run;
   assert.equal(r.kind, 'merged');
   assert.deepEqual(gh.commitOf('main').parents, [moved]);
+  assert.equal(gh.commitOf('main').tree, gh.objects.get(tested[1]).tree);
   assert.ok(gh.filesOf('main')['other.txt'] && gh.filesOf('main')['src/blog/x.mdx']);
+  assert.equal(gh.pulls.length, 1);
+  assert.deepEqual(phases, ['committing', 'ci', 'merging', 'committing', 'ci', 'merging']);
+});
+
+// ルール違反、権限不足、マージの拒否は作り直しても直らないので、1回で止めて原因を示す
+for (const [name, intercept, kind, says, merges] of [
+  ['ruleset がマージを拒否した', (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Repository rule violations found\n\nAt least 1 approving review is required by reviewers with write access.\n\n' } }, 'rule', 'approving review', 1],
+  ['App に Pull requests の権限がない', (m, route) => m === 'POST' && route === '/pulls' && { status: 403, data: { message: 'Resource not accessible by integration' } }, 'permission', 'Pull requests', 0],
+  ['GitHub がマージを拒否した', (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Pull Request is not mergeable' } }, 'refused', 'not mergeable', 1],
+]) {
+  test(`公開: ${name}ときは、やり直さずに止め、main は動かさない`, async () => {
+    const { gh, repo } = await savedNewArticle();
+    ciPasses(gh);
+    gh.intercept = intercept;
+    gh.requests = [];
+    const mainBefore = gh.refs.get('main');
+    const { run, phases } = await publishRecorded(repo);
+    await assert.rejects(run, (e) => e.kind === kind && e.message.includes(says));
+    assert.equal(gh.refs.get('main'), mainBefore);
+    assert.deepEqual(phases, ['committing', 'ci', 'merging']);
+    assert.equal(gh.requests.filter((r) => r === 'POST /git/commits').length, 1);
+    assert.equal(gh.requests.filter((r) => r.endsWith('/merge')).length, merges);
+    assert.ok(gh.refs.has(draftBranch('x')));
+  });
+}
+
+test('公開: CI 待ちの間に下書きが別の場所で保存されたら、検査していない内容はマージしない', async () => {
+  const { gh, repo } = await savedNewArticle();
+  ciPasses(gh);
+  let theirs;
+  gh.onCheckPoll = () => { theirs ??= gh.commitDirect('draft/x', { 'src/blog/x.mdx': `${NEW}別タブ\n` }); };
+  const mainBefore = gh.refs.get('main');
+  const { run, phases } = await publishRecorded(repo);
+  await assert.rejects(run, (e) => e.kind === 'refused' && e.status === 409);
+  assert.equal(gh.refs.get('main'), mainBefore);
+  assert.equal(gh.refs.get('draft/x'), theirs);
+  assert.deepEqual(phases, ['committing', 'ci', 'merging']);
 });
 
 test('公開: build チェックが現れなければ失敗にして main は動かさない', async () => {
