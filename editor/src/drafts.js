@@ -10,24 +10,27 @@ export const ogpDir = (slug) => `public/images/${slug}/`;
 export const isArticleFile = (slug, path) => path === articlePath(slug) || path.startsWith(assetDir(slug)) || path.startsWith(ogpDir(slug));
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const titleOf = (text) => {
-  try { return parseArticle(text).doc?.toJS().title ?? null; } catch { return null; }
+const metaOf = (text) => {
+  try { return parseArticle(text).doc?.toJS() ?? {}; } catch { return {}; }
 };
 
-// 公開済みの記事（main にあるもの）と下書きブランチを合わせた一覧
+// main にある記事と下書きブランチを合わせた一覧。main にあっても draft: true なら本番には出ていない
 export async function listArticles(repo) {
   const [mainSha, drafts] = await Promise.all([repo.getRef(MAIN), repo.draftBranches()]);
-  const titleIn = async (files, slug) => {
+  const metaIn = async (files, slug) => {
     const entry = files.find((f) => f.path === articlePath(slug));
-    return entry ? titleOf(decoder.decode(await repo.getBlob(entry.sha))) : null;
+    return entry ? metaOf(decoder.decode(await repo.getBlob(entry.sha))) : {};
   };
   const mainFiles = await repo.listFiles((await repo.getCommit(mainSha)).tree);
   const slugs = mainFiles.filter((f) => f.path.startsWith(`${ARTICLE_DIR}/`) && f.path.endsWith('.mdx')).map((f) => f.path.slice(ARTICLE_DIR.length + 1, -4));
-  const rows = new Map(await Promise.all(slugs.map(async (slug) => [slug, { slug, title: await titleIn(mainFiles, slug), published: true, draft: null }])));
+  const rows = new Map(await Promise.all(slugs.map(async (slug) => {
+    const meta = await metaIn(mainFiles, slug);
+    return [slug, { slug, title: meta.title ?? null, onMain: true, published: meta.draft !== true, draft: null }];
+  })));
   await Promise.all(drafts.map(async ({ slug, sha }) => {
     const files = await repo.listFiles((await repo.getCommit(sha)).tree);
-    const row = rows.get(slug) ?? { slug, title: null, published: false };
-    rows.set(slug, { ...row, draft: { sha, title: await titleIn(files, slug) } });
+    const row = rows.get(slug) ?? { slug, title: null, onMain: false, published: false };
+    rows.set(slug, { ...row, draft: { sha, title: (await metaIn(files, slug)).title ?? null } });
   }));
   return [...rows.values()].sort((a, b) => a.slug.localeCompare(b.slug));
 }

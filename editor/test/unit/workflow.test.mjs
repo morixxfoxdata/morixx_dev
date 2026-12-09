@@ -60,11 +60,14 @@ test('同じ slug の下書きを別の場所で先に作られていたら衝�
   assert.equal((await saveDraft(repo, base, NEW, [], 't')).kind, 'conflict');
 });
 
-test('一覧は公開済みの記事と下書きを合わせて返す', async () => {
-  const { repo } = await savedNewArticle();
+test('一覧は main の記事と下書きを合わせ、main 上の draft: true は公開済みにしない', async () => {
+  const gh = new FakeGitHub({ 'src/blog/old.mdx': MDX, 'src/blog/hidden.mdx': MDX.replace('---\n\n', 'draft: true\n---\n\n'), 'astro.config.mjs': 'config' });
+  const repo = createRepo(gh.request);
+  await saveDraft(repo, await openArticle(repo, 'x'), NEW, [IMG], '新記事');
   assert.deepEqual(await listArticles(repo), [
-    { slug: 'old', title: '既存', published: true, draft: null },
-    { slug: 'x', title: null, published: false, draft: { sha: (await repo.draftBranches())[0].sha, title: '新記事' } },
+    { slug: 'hidden', title: '既存', onMain: true, published: false, draft: null },
+    { slug: 'old', title: '既存', onMain: true, published: true, draft: null },
+    { slug: 'x', title: null, onMain: false, published: false, draft: { sha: (await repo.draftBranches())[0].sha, title: '新記事' } },
   ]);
 });
 
