@@ -9,3 +9,11 @@
   targetPort = 5173
   port = 8888
   autoLaunch = false
+
+# プレビューは同じオリジンの iframe なので、フレームは同一オリジンだけ許可する
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "same-origin"
