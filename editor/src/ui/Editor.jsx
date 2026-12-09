@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { parseArticle, serialize, setBody, currentValues } from '../article.js';
 import { applyInput, newArticleText } from '../schema-form.js';
 import { openArticle, saveDraft, isDirty, articlePath, assetDir, ogpDir, draftBranch } from '../drafts.js';
-import { publish, waitForDeploy } from '../publish.js';
-import { autosavesFor, putAutosave, deleteAutosave } from '../autosave.js';
+import { publish, deleteArticle, waitForDeploy } from '../publish.js';
+import { autosavesFor, putAutosave, deleteAutosave, deleteAutosavesFor } from '../autosave.js';
 import { prepareImage, safeName, toPreviewImage } from '../images.js';
 import { SourceEditor, insertBlock } from './SourceEditor.jsx';
 import { FrontmatterForm } from './FrontmatterForm.jsx';
-import { LinkCardDialog } from './Dialogs.jsx';
+import { LinkCardDialog, DeleteDialog } from './Dialogs.jsx';
 import { DeployPanel, fetchDeployStatus } from './DeployPanel.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -112,8 +112,8 @@ export function Editor({ repo, slug, renderer, fields }) {
   // 公開の途中で再読み込みしたときは、デプロイの確認だけ続ける
   useEffect(() => {
     const p = savedPhase(slug);
-    if (p && ['deploying', 'verifying'].includes(p.kind)) watchDeploy(p.sha, p.title);
-    else if (p && ['committing', 'ci', 'merging'].includes(p.kind)) setPhase({ ...p, kind: 'failed', message: '前回の公開処理はページを閉じたため中断されました。もう一度「公開」を押してください' });
+    if (p && ['deploying', 'verifying'].includes(p.kind)) watchDeploy(p.sha, p.title, p.action);
+    else if (p && ['committing', 'ci', 'merging'].includes(p.kind)) setPhase({ ...p, kind: 'failed', message: `前回の${p.action === 'delete' ? '削除' : '公開'}処理はページを閉じたため中断されました。もう一度押してください` });
   }, [slug]);
 
   async function save() {
@@ -151,11 +151,13 @@ export function Editor({ repo, slug, renderer, fields }) {
     }
   }
 
-  async function watchDeploy(sha, title) {
+  // action が 'delete' なら、記事ページが 404 を返すまで待つ
+  async function watchDeploy(sha, title, action) {
+    const kept = savedPhase(slug)?.kept;
     try {
-      await waitForDeploy(fetchDeployStatus, { sha, slug, title, onPhase: (p) => setPhase({ ...p, slug, title }) });
+      await waitForDeploy(fetchDeployStatus, { sha, slug, title, gone: action === 'delete', onPhase: (p) => setPhase({ ...p, slug, title, action, kept }) });
     } catch (e) {
-      setPhase({ kind: 'failed', slug, sha, message: e.message });
+      setPhase({ kind: 'failed', slug, sha, action, message: e.message });
     }
   }
 
@@ -185,11 +187,32 @@ export function Editor({ repo, slug, renderer, fields }) {
     }
   }
 
+  // 下書きブランチだけ消す。公開済みの記事なら未公開の変更を捨てるだけで、記事は残る
   async function discardDraft() {
-    if (!confirm(`下書きブランチ ${draftBranch(slug)} を削除します。保存済みの下書きは元に戻せません。`)) return;
+    setDialog(null);
     await repo.deleteRef(draftBranch(slug));
-    await deleteAutosave(path, base.baseCommit);
+    await deleteAutosavesFor(path);
     location.hash = '#/';
+  }
+
+  // main から記事を消す。公開と同じくプルリクエストをマージし、デプロイ後に記事ページが 404 を返したら削除済み
+  async function removeArticle() {
+    setDialog(null);
+    setTab('status');
+    setStatusOpen(true);
+    setBusy(true);
+    const action = 'delete';
+    try {
+      const r = await deleteArticle(repo, { slug, title: values.title, onPhase: (p) => setPhase({ ...p, slug, action }) });
+      await deleteAutosavesFor(path);
+      if (r.kind === 'nochange') return setPhase({ kind: 'failed', slug, action, message: 'main にこの記事はありません' });
+      setPhase({ kind: 'deploying', slug, sha: r.sha, action, kept: r.kept });
+      await watchDeploy(r.sha, values.title, action);
+    } catch (e) {
+      setPhase({ kind: 'failed', slug, action, message: e.message, url: e.url });
+    } finally {
+      setBusy(false);
+    }
   }
 
   const taken = (p) => p in base.files || pending.some((x) => x.path === p);
@@ -231,6 +254,8 @@ export function Editor({ repo, slug, renderer, fields }) {
   if (loadError) return <main class="center"><p class="error">{loadError}</p><a href="#/">一覧へ戻る</a></main>;
   if (!article) return <main class="center"><p>読み込み中…</p></main>;
   const isNew = base.baseText === null;
+  // 削除を始めたら、この画面からは保存も公開もさせない
+  const deleting = phase?.action === 'delete' && phase.kind !== 'failed';
   return (
     <div class="editor" data-tab={tab} data-status={statusOpen ? 'open' : 'closed'}>
       <header class="toolbar">
@@ -241,9 +266,10 @@ export function Editor({ repo, slug, renderer, fields }) {
         <button type="button" onClick={() => imageInput.current.click()}>画像</button>
         <button type="button" onClick={() => setDialog('linkcard')}>リンクカード</button>
         <button type="button" class="status-toggle" aria-pressed={statusOpen} onClick={() => setStatusOpen((o) => !o)}>公開状況</button>
-        {base.branchExists && <button type="button" class="danger" onClick={discardDraft} disabled={busy}>下書きを削除</button>}
-        <button type="button" onClick={save} disabled={busy}>下書き保存</button>
-        <button type="button" class="primary" onClick={publishArticle} disabled={busy}>公開</button>
+        {base.branchExists && <button type="button" class="danger" onClick={() => setDialog('delete-draft')} disabled={busy || deleting}>下書きを削除</button>}
+        {base.onMain && <button type="button" class="danger" onClick={() => setDialog('delete-article')} disabled={busy || deleting}>記事を削除</button>}
+        <button type="button" onClick={save} disabled={busy || deleting}>下書き保存</button>
+        <button type="button" class="primary" onClick={publishArticle} disabled={busy || deleting}>公開</button>
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={(e) => { insertImages([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
         <input ref={ogpInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { pickOgp(e.currentTarget.files[0]); e.currentTarget.value = ''; }} />
       </header>
@@ -272,6 +298,8 @@ export function Editor({ repo, slug, renderer, fields }) {
         <Preview result={preview} />
         <DeployPanel phase={phase} />
       </div>
+      {dialog === 'delete-draft' && <DeleteDialog slug={slug} mode="draft" onMain={base.onMain} onDelete={discardDraft} onClose={() => setDialog(null)} />}
+      {dialog === 'delete-article' && <DeleteDialog slug={slug} mode="article" hasDraft={base.branchExists} onDelete={removeArticle} onClose={() => setDialog(null)} />}
       {dialog === 'linkcard' && <LinkCardDialog onClose={() => setDialog(null)} onInsert={(tag) => { setDialog(null); insertBlock(viewRef.current, tag); }} />}
     </div>
   );

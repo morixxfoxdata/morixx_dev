@@ -1,6 +1,7 @@
 // 実際の GitHub（origin）に対して、netlify dev 上のエディタ画面を操作して確かめる。
 // 新規の下書き（画像1枚）を1コミットで作る → 変更なしの保存でコミットが増えない → 自動保存が再読み込み後に復元できる
-// → 別の書き手のコミットがあると衝突を表示して上書きしない → 最後に draft/test-* ブランチを消す。
+// → 別の書き手のコミットがあると衝突を表示して上書きしない → 下書きの削除は slug を打ち込むまで押せず、ブランチと自動保存を消す
+// → 最後に draft/test-* ブランチが残っていれば消す。
 // 画面のスクリーンショットは editor/test-results/e2e/ に保存する。
 // 使い方: editor/ で npm run e2e（gh でログイン済みであること。トークンはメモリ上でだけ使う）
 import fs from 'node:fs';
@@ -137,6 +138,34 @@ try {
   log(`draft branch log (newest first):\n  ${history.join('\n  ')}`);
   check('ブランチの履歴は明示的な保存と再現用のコミットだけ（自動保存のコミットはない）', history[0].endsWith('別のタブでの保存を再現') && history[1].includes('の下書きを保存') && !history[2]?.includes('下書き'));
   check('画面にスクリプトエラーがない', errors.length === 0, errors.join(' | '));
+
+  // 5. 下書きの削除は slug を打ち込むまで押せず、ブランチと自動保存を消す
+  await page.goto(`${ORIGIN}/#/edit/${SLUG}`);
+  await page.reload();
+  await page.waitForSelector('.cm-editor');
+  if (await page.locator('.banner').count()) await page.getByRole('button', { name: '破棄する' }).click();
+  await typeInBody('削除前の自動保存');
+  await page.waitForTimeout(1500);
+  check('公開していない記事には「記事を削除」がなく「下書きを削除」だけ', (await page.getByRole('button', { name: '記事を削除' }).count()) === 0 && (await page.getByRole('button', { name: '下書きを削除' }).count()) === 1);
+  await page.getByRole('button', { name: '下書きを削除' }).click();
+  const submit = page.getByRole('dialog').getByRole('button', { name: '削除する' });
+  check('slug を打ち込む前は削除できない', await submit.isDisabled());
+  await page.locator('input[name="confirm-slug"]').fill(`${SLUG}x`);
+  check('違う slug では削除できない', await submit.isDisabled());
+  await page.locator('input[name="confirm-slug"]').fill(SLUG);
+  await page.screenshot({ path: `${OUT}/delete-draft-dialog.png` });
+  check('slug を打ち込むと削除できる', await submit.isEnabled());
+  await submit.click();
+  await page.waitForURL((u) => u.hash === '#/', { timeout: 30000 });
+  check('下書きブランチが消えた', (await refSha()) === null);
+  const leftover = await page.evaluate((path) => new Promise((resolve) => {
+    const req = indexedDB.open('morixx-editor', 1);
+    req.onsuccess = () => { const all = req.result.transaction('autosave').objectStore('autosave').getAll(); all.onsuccess = () => resolve(all.result.filter((r) => r.path === path).length); };
+  }), `src/blog/${SLUG}.mdx`);
+  check('この記事の自動保存がすべて消えた', leftover === 0, `${leftover} 件`);
+  await page.locator('table').waitFor();
+  check('一覧からも消えた', !(await page.locator('table').innerText()).includes(SLUG));
+  check('削除の操作でもスクリプトエラーがない', errors.length === 0, errors.join(' | '));
 
   // 許可リストにないユーザーのセッションは、本物の GitHub トークンを持っていても netlify dev 上の関数で 403 になる
   const stranger = `${SESSION_COOKIE}=${seal({ kind: 'app', uid: 1, login: 'someone-else', token: TOKEN, exp: Date.now() + 3600e3 })}`;
