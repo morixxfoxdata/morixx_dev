@@ -6,4 +6,4 @@ const routes = { '/api/auth/oauth-app/login': startLogin, '/api/auth/oauth-app/c
 
 export default (req) => Promise.resolve(routes[new URL(req.url).pathname](req, app())).catch(failure);
 
-export const config = { path: Object.keys(routes) };
+export const config = { path: ['/api/auth/oauth-app/login', '/api/auth/oauth-app/callback'] };

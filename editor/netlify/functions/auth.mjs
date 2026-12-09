@@ -31,4 +31,4 @@ const routes = { '/api/auth/login': startLogin, '/api/auth/callback': finishLogi
 
 export default (req) => Promise.resolve(routes[new URL(req.url).pathname](req, app())).catch(failure);
 
-export const config = { path: Object.keys(routes) };
+export const config = { path: ['/api/auth/login', '/api/auth/callback', '/api/auth/session', '/api/auth/logout'] };

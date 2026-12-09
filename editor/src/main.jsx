@@ -48,6 +48,7 @@ function ArticleList() {
                 <td><code>{r.slug}</code></td>
                 <td>
                   {r.published && <span class="badge state-ready">公開済み</span>}
+                  {r.onMain && !r.published && <span class="badge state-draft">非公開（draft: true）</span>}
                   {r.draft && <span class="badge state-draft">下書きあり</span>}
                 </td>
               </tr>
@@ -77,7 +78,7 @@ function App() {
   useEffect(() => {
     const check = () => fetch('/api/auth/session', { credentials: 'same-origin' }).then(async (r) => {
       const data = await r.json().catch(() => ({}));
-      setSession(r.ok ? { kind: 'ok', ...data } : { kind: r.status === 403 ? 'forbidden' : 'anonymous', message: data.error });
+      setSession(r.ok ? { user: data, kind: 'ok' } : { kind: r.status === 403 ? 'forbidden' : 'anonymous', message: data.error });
     });
     check();
     // トークンの期限（8時間）より十分前に更新しておく

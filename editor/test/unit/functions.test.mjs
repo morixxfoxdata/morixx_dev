@@ -114,3 +114,15 @@ for (const [name, handler, login, callback] of [['GitHub App', auth, '/api/auth/
     assert.equal(calls.length, 0);
   });
 }
+
+test('関数の path は Netlify が静的に読めるリテラルで書く', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const dir = new URL('../../netlify/functions/', import.meta.url);
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.mjs'))) {
+    const src = readFileSync(new URL(file, dir), 'utf8');
+    const literal = src.match(/export const config = \{ path: (\[(?:\s*'[^']+',?\s*)+\]|'[^']+') \};/);
+    assert.ok(literal, `${file}: config.path がリテラルではない`);
+    const { config } = await import(new URL(file, dir));
+    assert.deepEqual([config.path].flat(), [...literal[1].matchAll(/'([^']+)'/g)].map((m) => m[1]), file);
+  }
+});
