@@ -1,0 +1,3 @@
+# prototype: 消した記事に 410 を返せるかの確認（マージしない）
+/blog/gone-test/  /404.html  410
+/blog/gone-redirect/  /blog/  301
