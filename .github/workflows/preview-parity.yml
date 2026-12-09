@@ -1,0 +1,55 @@
+# エディタのプレビューが本番の描画と一致することを確かめる
+name: preview-parity
+on:
+  pull_request:
+    paths:
+      - "src/components/**"
+      - "src/layouts/**"
+      - "src/styles/**"
+      - "src/pages/blog/**"
+      - "src/schema.ts"
+      - "astro.config.mjs"
+      - "package-lock.json"
+      - "editor/**"
+      - ".github/workflows/preview-parity.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/components/**"
+      - "src/layouts/**"
+      - "src/styles/**"
+      - "src/pages/blog/**"
+      - "src/schema.ts"
+      - "astro.config.mjs"
+      - "package-lock.json"
+      - "editor/**"
+      - ".github/workflows/preview-parity.yml"
+  workflow_dispatch:
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            editor/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: editor
+      - run: npm test
+        working-directory: editor
+      - run: npm run build
+        working-directory: editor
+      - run: npm run parity
+        working-directory: editor
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: preview-parity
+          path: |
+            editor/test-results/parity/*.html
+            editor/test-results/parity/*.png

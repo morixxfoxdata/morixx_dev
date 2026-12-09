@@ -1,0 +1,11 @@
+[build]
+  command = "npm ci --prefix .. && npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[dev]
+  framework = "#custom"
+  command = "npm run vite"
+  targetPort = 5173
+  port = 8888
+  autoLaunch = false
