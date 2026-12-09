@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRepo } from '../../src/repo.js';
-import { openArticle, newArticle, saveDraft, listArticles, draftBranch } from '../../src/drafts.js';
+import { openArticle, saveDraft, listArticles, draftBranch } from '../../src/drafts.js';
 import { publish, waitForDeploy, PublishError } from '../../src/publish.js';
 import { FakeGitHub } from './fake-github.mjs';
 
@@ -18,7 +18,7 @@ const ciPasses = (gh) => { gh.onPush = (ref, sha) => { if (ref.startsWith('draft
 
 async function savedNewArticle() {
   const { gh, repo } = setup();
-  const r = await saveDraft(repo, await newArticle(repo, 'x'), NEW, [IMG], '新記事');
+  const r = await saveDraft(repo, await openArticle(repo, 'x'), NEW, [IMG], '新記事');
   return { gh, repo, r };
 }
 
@@ -55,7 +55,7 @@ test('開いた後に他で保存されていたら衝突を返し、何も上�
 
 test('同じ slug の下書きを別の場所で先に作られていたら衝突', async () => {
   const { gh, repo } = setup();
-  const base = await newArticle(repo, 'x');
+  const base = await openArticle(repo, 'x');
   gh.refs.set('draft/x', gh.refs.get('main'));
   assert.equal((await saveDraft(repo, base, NEW, [], 't')).kind, 'conflict');
 });

@@ -67,13 +67,14 @@ export const refreshSession = () => (refreshing ??= fetch('/api/auth/session', {
 
 export async function browserRequest(method, path, body) {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`/api/github/repos/${REPO}${path}`, {
-      method,
+    const res = await fetch('/api/github', {
+      method: 'POST',
       credentials: 'same-origin',
-      headers: { 'x-editor': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
-      body: body && JSON.stringify(body),
+      headers: { 'x-editor': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ method, path: `/repos/${REPO}${path}`, body }),
     });
-    const data = res.status === 204 ? null : await res.json().catch(() => null);
+    const data = await res.json().catch(() => null);
+    if (res.ok) return data;
     if (res.status === 401 && data?.error === 'token_expired' && attempt === 0 && (await refreshSession())) continue;
     return { status: res.status, data };
   }

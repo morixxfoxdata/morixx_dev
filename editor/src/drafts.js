@@ -32,22 +32,19 @@ export async function listArticles(repo) {
   return [...rows.values()].sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
-// 下書きブランチがあればその先端、なければ main の先端を基準に開く
+// 開いた記事の基準。下書きブランチがあればその先端、なければ main の先端
 export async function openArticle(repo, slug) {
   const draftSha = await repo.getRef(draftBranch(slug));
   const baseCommit = draftSha ?? (await repo.getRef(MAIN));
   const files = (await repo.listFiles((await repo.getCommit(baseCommit)).tree)).filter((f) => isArticleFile(slug, f.path));
   const entry = files.find((f) => f.path === articlePath(slug));
-  if (!entry) throw new Error(`${articlePath(slug)} がありません`);
-  const baseText = decoder.decode(await repo.getBlob(entry.sha));
   return {
-    slug, baseCommit, branchExists: Boolean(draftSha), baseText,
+    slug, baseCommit, branchExists: Boolean(draftSha),
+    // まだどこにもない記事（新規）は null。初回の保存で main の先端からブランチを作る
+    baseText: entry ? decoder.decode(await repo.getBlob(entry.sha)) : null,
     files: Object.fromEntries(files.filter((f) => f !== entry).map((f) => [f.path, f.sha])),
   };
 }
-
-// 新規記事。ブランチはまだ作らず、初回の保存で main の先端から作る
-export const newArticle = async (repo, slug) => ({ slug, baseCommit: await repo.getRef(MAIN), branchExists: false, baseText: null, files: {} });
 
 export async function slugTaken(repo, slug) {
   const [mainSha, draft] = await Promise.all([repo.getRef(MAIN), repo.getRef(draftBranch(slug))]);

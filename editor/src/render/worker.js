@@ -1,4 +1,4 @@
-import './prism-off.js';
+import './worker-env.js';
 import { createProcessor, run, nodeTypes } from '@mdx-js/mdx';
 import remarkGfm from 'remark-gfm';
 import remarkSmartypants from 'remark-smartypants';
