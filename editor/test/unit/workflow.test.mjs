@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRepo } from '../../src/repo.js';
 import { openArticle, saveDraft, listArticles, draftBranch } from '../../src/drafts.js';
-import { publish, waitForDeploy, PublishError } from '../../src/publish.js';
+import { publish, deleteArticle, waitForDeploy, PublishError } from '../../src/publish.js';
 import { FakeGitHub } from './fake-github.mjs';
 
 const MDX = '---\ntitle: "既存"\ndescription: "d"\npubDate: 2026-01-01\n---\n\n本文\n';
@@ -190,4 +190,113 @@ test('デプロイ待ち: ready かつ記事ページが 200 で新しいタイ�
 
 test('デプロイ待ち: Netlify が error なら失敗', async () => {
   await assert.rejects(waitForDeploy(async () => ({ deploy: { state: 'error', error_message: 'build failed' } }), { sha: 's', slug: 'x', title: 't', interval: 0, wait: async () => {} }), /build failed/);
+});
+
+// 削除。記事 x（画像2枚）を公開した状態から始める。y は x の画像 shared.png を参照している
+const SHARED = { path: 'src/assets/x/shared.png', bytes: new Uint8Array([9, 9, 9]) };
+const Y = '---\ntitle: "別記事"\ndescription: "d"\npubDate: 2026-12-09\n---\n\n![共有](../assets/x/shared.png)\n';
+async function publishedArticle() {
+  const { gh, repo } = await savedNewArticle();
+  ciPasses(gh);
+  await saveDraft(repo, await openArticle(repo, 'x'), NEW, [SHARED], '新記事');
+  await publish(repo, { slug: 'x', title: '新記事', check: instantCheck });
+  gh.commitDirect('main', { 'src/blog/y.mdx': Y });
+  return { gh, repo };
+}
+const deleteRecorded = (repo, opts = {}) => {
+  const phases = [];
+  const tested = [];
+  const run = deleteArticle(repo, { slug: 'x', title: '新記事', check: instantCheck, ...opts, onPhase: (p) => { phases.push(p.kind); if (p.kind === 'ci') tested.push(p.sha); } });
+  return { run, phases, tested };
+};
+
+test('削除: 本文と、他の記事が使っていない画像だけを消すコミットに build を通し、プルリクエストを sha 指定の squash でマージする', async () => {
+  const { gh, repo } = await publishedArticle();
+  const mainBefore = gh.refs.get('main');
+  assert.deepEqual(Object.keys(gh.filesOf('main')).sort(), ['astro.config.mjs', 'src/assets/x/a.png', 'src/assets/x/shared.png', 'src/blog/old.mdx', 'src/blog/x.mdx', 'src/blog/y.mdx']);
+  const { run, phases, tested } = deleteRecorded(repo);
+  const r = await run;
+  assert.equal(r.kind, 'merged');
+  assert.deepEqual(r.kept, ['src/assets/x/shared.png']);
+  assert.equal(gh.refs.get('main'), r.sha);
+  assert.deepEqual(gh.commitOf('main').parents, [mainBefore]);
+  assert.equal(gh.commitOf('main').tree, gh.objects.get(tested[0]).tree);
+  assert.equal(gh.commitOf('main').message, 'docs: 記事「新記事」を削除');
+  assert.deepEqual(Object.keys(gh.filesOf('main')).sort(), ['astro.config.mjs', 'src/assets/x/shared.png', 'src/blog/old.mdx', 'src/blog/y.mdx']);
+  assert.deepEqual(gh.pulls.at(-1), { ...gh.pulls.at(-1), head: 'draft/x', base: 'main', title: 'docs: 記事「新記事」を削除', merged: true });
+  assert.equal(gh.refs.has('draft/x'), false);
+  assert.deepEqual(phases, ['committing', 'ci', 'merging']);
+  assert.deepEqual((await listArticles(repo)).map((a) => a.slug), ['old', 'y']);
+});
+
+test('削除: 未公開の変更がある下書きブランチは削除のコミットで置き換え、マージ後に消す', async () => {
+  const { gh, repo } = await publishedArticle();
+  await saveDraft(repo, await openArticle(repo, 'x'), `${NEW}未公開の追記\n`, [], '新記事');
+  assert.ok(gh.refs.has('draft/x'));
+  const r = await deleteRecorded(repo).run;
+  assert.equal(r.kind, 'merged');
+  assert.equal(gh.filesOf('main')['src/blog/x.mdx'], undefined);
+  assert.equal(gh.refs.has('draft/x'), false);
+});
+
+test('削除: CI 待ちの間に main が進んだら、新しい先端の上で作り直し、他の変更を消さない', async () => {
+  const { gh, repo } = await publishedArticle();
+  let moved;
+  gh.onCheckPoll = () => { if (!moved) moved = gh.commitDirect('main', { 'other.txt': 'x' }); };
+  const { run, phases, tested } = deleteRecorded(repo);
+  await run;
+  assert.deepEqual(gh.commitOf('main').parents, [moved]);
+  assert.equal(gh.commitOf('main').tree, gh.objects.get(tested[1]).tree);
+  assert.ok(gh.filesOf('main')['other.txt'] && !gh.filesOf('main')['src/blog/x.mdx']);
+  assert.deepEqual(phases, ['committing', 'ci', 'merging', 'committing', 'ci', 'merging']);
+});
+
+test('削除: build チェックが失敗したら main は動かさず、記事は残る', async () => {
+  const { gh, repo } = await publishedArticle();
+  gh.onPush = (ref, sha) => gh.checks.set(sha, [{ status: 'completed', conclusion: 'failure', html_url: 'https://ci' }]);
+  const mainBefore = gh.refs.get('main');
+  await assert.rejects(deleteRecorded(repo).run, (e) => e.kind === 'ci');
+  assert.equal(gh.refs.get('main'), mainBefore);
+  assert.ok(gh.filesOf('main')['src/blog/x.mdx']);
+  // 削除のコミットを置いた下書きブランチは消し、開き直すと公開版が出る
+  assert.equal(gh.refs.has('draft/x'), false);
+  assert.equal((await openArticle(repo, 'x')).baseText, NEW);
+});
+
+test('削除: マージを拒否されたら、未公開の下書きブランチを削除の前の状態に戻す', async () => {
+  const { gh, repo } = await publishedArticle();
+  await saveDraft(repo, await openArticle(repo, 'x'), `${NEW}未公開の追記\n`, [], '新記事');
+  const draftBefore = gh.refs.get('draft/x');
+  const mainBefore = gh.refs.get('main');
+  gh.intercept = (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Pull Request is not mergeable' } };
+  await assert.rejects(deleteRecorded(repo).run, (e) => e.kind === 'refused');
+  assert.equal(gh.refs.get('main'), mainBefore);
+  assert.equal(gh.refs.get('draft/x'), draftBefore);
+  assert.equal((await openArticle(repo, 'x')).baseText, `${NEW}未公開の追記\n`);
+});
+
+test('削除: 失敗したときに下書きブランチが他で保存されていたら、そのまま残す', async () => {
+  const { gh, repo } = await publishedArticle();
+  let theirs;
+  gh.onCheckPoll = () => { theirs ??= gh.commitDirect('draft/x', { 'src/blog/x.mdx': `${NEW}別タブ\n` }); };
+  await assert.rejects(deleteRecorded(repo).run, (e) => e.status === 409);
+  assert.equal(gh.refs.get('draft/x'), theirs);
+  assert.ok(gh.filesOf('main')['src/blog/x.mdx']);
+});
+
+test('削除: main に記事がなければ何もしない', async () => {
+  const { gh, repo } = setup();
+  const mainBefore = gh.refs.get('main');
+  assert.equal((await deleteRecorded(repo).run).kind, 'nochange');
+  assert.equal(gh.refs.get('main'), mainBefore);
+  assert.equal(gh.refs.has('draft/x'), false);
+});
+
+test('削除のデプロイ待ち: ready でも記事ページが 200 の間は待ち、404 になってから削除済み', async () => {
+  const answers = [{ deploy: { state: 'building' } }, { deploy: { state: 'ready' }, page: { status: 200, titleFound: null } }, { deploy: { state: 'ready' }, page: { status: 404, titleFound: null } }];
+  const phases = [];
+  const asked = [];
+  await waitForDeploy(async (q) => { asked.push(q); return answers.shift(); }, { sha: 's', slug: 'x', title: 't', gone: true, onPhase: (p) => phases.push(p.kind), interval: 0, wait: async () => {} });
+  assert.deepEqual(phases, ['deploying', 'verifying', 'deleted']);
+  assert.deepEqual(asked[0], { sha: 's', slug: 'x' });
 });

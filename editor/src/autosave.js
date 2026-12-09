@@ -23,3 +23,5 @@ export const putAutosave = (path, baseCommit, record) => run('readwrite', (s) =>
 export const deleteAutosave = (path, baseCommit) => run('readwrite', (s) => s.delete(autosaveKey(path, baseCommit)));
 // 同じファイルの自動保存を新しい順に返す（開いたときと違うコミットを元にしたものも含む）
 export const autosavesFor = async (path) => (await run('readonly', (s) => s.getAll(IDBKeyRange.bound(`${path}@`, `${path}@￿`)))).sort((a, b) => b.savedAt - a.savedAt);
+// 記事を消したときに、そのファイルの自動保存をすべて消す
+export const deleteAutosavesFor = async (path) => Promise.all((await autosavesFor(path)).map((a) => deleteAutosave(path, a.baseCommit)));

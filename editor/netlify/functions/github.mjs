@@ -7,6 +7,22 @@ const SHA = '[0-9a-f]{40}';
 const REF = '(?:main|draft/[a-z0-9-]+)';
 const DRAFT = /^draft\/[a-z0-9-]+$/;
 const DRAFT_HEAD = new RegExp(`^${REPO.split('/')[0]}:draft/[a-z0-9-]+$`);
+// ツリーの作成は既存のツリーへの、ファイル（blob）単位の差分（base_tree）だけ。ディレクトリの置き換えや削除は通さない。
+// sha: null のファイル削除は、1つの記事の本文 src/blog/<slug>.mdx と画像 src/assets/<slug>/ の中のファイルだけ
+const DELETABLE = /^src\/(?:blog\/([a-z0-9-]+)\.mdx|assets\/([a-z0-9-]+)\/.+)$/;
+const plainPath = (p) => typeof p === 'string' && !p.split('/').some((seg) => ['', '.', '..'].includes(seg));
+const treeCheck = (b) => {
+  if (!new RegExp(`^${SHA}$`).test(b?.base_tree) || !Array.isArray(b.tree)) return false;
+  const slugs = new Set();
+  for (const e of b.tree) {
+    if (e?.type !== 'blob') return false;
+    if (e.sha !== null) continue;
+    const m = plainPath(e.path) && e.path.match(DELETABLE);
+    if (!m) return false;
+    slugs.add(m[1] ?? m[2]);
+  }
+  return slugs.size <= 1;
+};
 // [メソッド, パス, 本文とクエリの検査]。エディタが使う API だけを通す。main はプルリクエストのマージでしか動かせない
 const ALLOW = [
   ['GET', `${R}/git/ref/heads/${REF}`],
@@ -17,7 +33,7 @@ const ALLOW = [
   ['GET', `${R}/commits/${SHA}/check-runs`],
   ['GET', `${R}/compare/${REF}\\.\\.\\.${REF}`],
   ['POST', `${R}/git/blobs`],
-  ['POST', `${R}/git/trees`],
+  ['POST', `${R}/git/trees`, treeCheck],
   ['POST', `${R}/git/commits`],
   ['POST', `${R}/git/refs`, (b) => /^refs\/heads\/draft\/[a-z0-9-]+$/.test(b?.ref)],
   ['PATCH', `${R}/git/refs/heads/draft/[a-z0-9-]+`],

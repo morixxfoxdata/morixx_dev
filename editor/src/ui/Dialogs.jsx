@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { SLUG_PATTERN } from '../config.js';
 
-function Dialog({ title, children, onClose, onSubmit, submitLabel, busy }) {
+function Dialog({ title, children, onClose, onSubmit, submitLabel, busy, submitClass = 'primary' }) {
   return (
     <div class="dialog-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <form class="dialog" role="dialog" aria-label={title} onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>
@@ -9,7 +9,7 @@ function Dialog({ title, children, onClose, onSubmit, submitLabel, busy }) {
         {children}
         <div class="dialog-actions">
           <button type="button" onClick={onClose}>キャンセル</button>
-          <button type="submit" class="primary" disabled={busy}>{submitLabel}</button>
+          <button type="submit" class={submitClass} disabled={busy}>{submitLabel}</button>
         </div>
       </form>
     </div>
@@ -59,6 +59,29 @@ export function NewArticleDialog({ isTaken, onCreate, onClose }) {
       <label>slug（URL の末尾）<input name="slug" type="text" value={slug} autoFocus placeholder="my-first-post" onInput={(e) => setSlug(e.currentTarget.value.trim())} /></label>
       <p class="hint">記事の URL は https://morixx.dev/blog/{slug || '<slug>'}/ になります。</p>
       {error && <p class="error">{error}</p>}
+    </Dialog>
+  );
+}
+
+// 削除の確認。slug をそのまま打ち込むまで削除できない。
+// mode: 'article'（main から記事を消す）| 'draft'（下書きブランチだけ消す）
+export function DeleteDialog({ slug, mode, onMain, hasDraft, onDelete, onClose }) {
+  const [typed, setTyped] = useState('');
+  const url = `https://morixx.dev/blog/${slug}/`;
+  return (
+    <Dialog title={mode === 'article' ? '記事を削除' : '下書きを削除'} onClose={onClose} onSubmit={() => typed === slug && onDelete()} submitLabel="削除する" submitClass="danger" busy={typed !== slug}>
+      {mode === 'article' ? (
+        <>
+          <p>main から <code>src/blog/{slug}.mdx</code> と、他の記事が使っていない <code>src/assets/{slug}/</code> の画像を消すプルリクエストを作り、build 検査が通ったらマージします。<code>{url}</code> は 404 になり、一覧・RSS・サイトマップからも消えます。</p>
+          {hasDraft && <p>未公開の下書き <code>draft/{slug}</code> も消えます。</p>}
+          <p>Git の履歴には残りますが、エディタからは元に戻せません。</p>
+        </>
+      ) : onMain ? (
+        <p>下書きブランチ <code>draft/{slug}</code> の未公開の変更と、このブラウザの自動保存を捨てます。公開中の記事はそのまま残ります。</p>
+      ) : (
+        <p>この記事は公開されていません。下書きブランチ <code>draft/{slug}</code> と、このブラウザの自動保存を削除します。元に戻せません。</p>
+      )}
+      <label>確認のため slug を入力<input name="confirm-slug" type="text" value={typed} autoFocus autocomplete="off" placeholder={slug} onInput={(e) => setTyped(e.currentTarget.value.trim())} /></label>
     </Dialog>
   );
 }

@@ -31,12 +31,13 @@ export function DeployPanel({ phase }) {
         <div class={`phase phase-${phase.kind}`}>
           <span class="badge">{label}</span>
           <span class="phase-detail">
-            {phase.kind === 'committing' && '公開用のコミットを作っています'}
+            {phase.kind === 'committing' && (phase.action === 'delete' ? '削除用のコミットを作っています' : '公開用のコミットを作っています')}
             {phase.kind === 'ci' && 'GitHub Actions のビルド検査を待っています'}
             {phase.kind === 'merging' && 'プルリクエストを main にマージしています'}
             {phase.kind === 'deploying' && `Netlify でビルドしています（${STATE_JA[phase.deployState] ?? phase.deployState}）`}
-            {phase.kind === 'verifying' && '記事ページの配信を確認しています'}
+            {phase.kind === 'verifying' && (phase.action === 'delete' ? '記事ページが 404 を返すのを待っています' : '記事ページの配信を確認しています')}
             {phase.kind === 'published' && <a href={`${SITE_URL}/blog/${phase.slug}/`} target="_blank" rel="noreferrer">{`${SITE_URL}/blog/${phase.slug}/`}</a>}
+            {phase.kind === 'deleted' && <>{`${SITE_URL}/blog/${phase.slug}/`} は 404 を返しています。{phase.kept?.length > 0 && ` 他の記事が使っている画像は残しました: ${phase.kept.join(', ')}`} <a href="#/">一覧へ戻る</a></>}
             {phase.kind === 'failed' && <>{phase.message}{phase.url && <> <a href={phase.url} target="_blank" rel="noreferrer">詳細</a></>}</>}
           </span>
           {phase.sha && <code>{phase.sha.slice(0, 7)}</code>}

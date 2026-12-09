@@ -8,7 +8,7 @@ import oauthApp from '../../netlify/functions/oauth-app.mjs';
 import { seal, SESSION_COOKIE, unseal } from '../../netlify/lib/session.mjs';
 import { createRepo } from '../../src/repo.js';
 import { listArticles, openArticle, saveDraft } from '../../src/drafts.js';
-import { publish } from '../../src/publish.js';
+import { publish, deleteArticle } from '../../src/publish.js';
 import { FakeGitHub } from './fake-github.mjs';
 
 const ALLOWED = 1001;
@@ -145,9 +145,71 @@ test('エディタの一覧・保存・公開（作り直しを含む）が送�
   await saveDraft(repo, await openArticle(repo, 'my-post'), '---\ntitle: "n"\n---\n', [{ path: 'src/assets/my-post/a.png', bytes: new Uint8Array([1, 2]) }], 'n');
   assert.equal((await publish(repo, { slug: 'my-post', title: 'n', check: { interval: 0, wait: async () => {} } })).kind, 'merged');
   assert.ok(sent.some((s) => s.method === 'PUT') && sent.filter((s) => s.method === 'POST' && s.path === '/git/commits').length === 3);
+  const deleting = sent.length;
+  assert.equal((await deleteArticle(repo, { slug: 'my-post', title: 'n', check: { interval: 0, wait: async () => {} } })).kind, 'merged');
+  assert.deepEqual(sent.slice(deleting).find((s) => s.path === '/git/trees').body.tree.map(({ path, sha }) => [path, sha]), [['src/blog/my-post.mdx', null], ['src/assets/my-post/a.png', null]]);
+  assert.ok(!gh.filesOf('main')['src/blog/my-post.mdx']);
 
   const cookie = session(ALLOWED);
   for (const s of sent) assert.equal((await github(api(`${R}${s.path}`, { cookie, method: s.method, body: s.body }))).status, 200, `${s.method} ${s.path}`);
+});
+
+test('ツリーの作成は base_tree へのファイル単位の差分だけ。ファイルの削除は1つの記事の src/blog/<slug>.mdx と src/assets/<slug>/ の中だけ通す', async () => {
+  const cookie = session(ALLOWED);
+  const base_tree = 'b'.repeat(40);
+  const del = (path, type = 'blob') => ({ path, mode: '100644', type, sha: null });
+  const add = (path) => ({ path, mode: '100644', type: 'blob', sha: 'c'.repeat(40) });
+  const trees = (tree, extra = {}) => api(`${R}/git/trees`, { cookie, method: 'POST', body: { base_tree, tree, ...extra } });
+  const allowed = [
+    // 公開と下書き保存（追加・更新）はこれまでどおり
+    [add('src/blog/my-post.mdx'), add('src/assets/my-post/a.png'), add('public/images/my-post/og.png')],
+    // 削除
+    [del('src/blog/my-post.mdx'), del('src/assets/my-post/a.png'), del('src/assets/my-post/sub/b.webp')],
+    [del('src/assets/my-post/a.png')],
+  ];
+  for (const tree of allowed) assert.equal((await github(trees(tree))).status, 200, JSON.stringify(tree));
+  assert.equal(calls.length, allowed.length);
+
+  calls = [];
+  const denied = [
+    // 範囲の外
+    [del('src/pages/index.astro')],
+    [del('src/content.config.ts')],
+    [del('astro.config.mjs')],
+    [del('.github/workflows/build.yml')],
+    [del('public/images/my-post/og.png')],
+    [del('editor/netlify/functions/github.mjs')],
+    [del('src/blog/my-post.md')],
+    [del('src/blog/sub/my-post.mdx')],
+    [del('src/blog/My-Post.mdx')],
+    [del('src/assets/a.png')],
+    // ディレクトリごとの削除、パスの抜け道
+    [del('src/blog', 'tree')],
+    [del('src/assets/my-post', 'tree')],
+    [del('src/assets/my-post/', 'blob')],
+    [del('src/assets/my-post/sub', 'tree')],
+    [del('src/assets/my-post/../../pages/index.astro')],
+    [del('src/assets/my-post/./a.png')],
+    [del('src/assets/my-post//a.png')],
+    [del('src/assets/../pages/index.astro')],
+    [{ path: 'src/assets/my-post/a.png', sha: null }],
+    // ディレクトリを別のツリーで置き換えると、中のファイルが消える
+    [{ path: 'src/pages', mode: '040000', type: 'tree', sha: 'c'.repeat(40) }],
+    [{ path: 'src/blog', mode: '040000', type: 'tree', sha: 'c'.repeat(40) }],
+    [add('src/blog/x.mdx'), { path: 'src/assets/my-post', mode: '040000', type: 'tree', sha: 'c'.repeat(40) }],
+    [{ path: 'src/blog/x', mode: '160000', type: 'commit', sha: 'c'.repeat(40) }],
+    // 2つの記事をまとめて消す
+    [del('src/blog/my-post.mdx'), del('src/blog/other.mdx')],
+    [del('src/blog/my-post.mdx'), del('src/assets/other/a.png')],
+    // 許される削除に範囲外の削除を混ぜる
+    [del('src/blog/my-post.mdx'), add('src/blog/x.mdx'), del('src/pages/index.astro')],
+  ];
+  for (const tree of denied) assert.equal((await github(trees(tree))).status, 403, JSON.stringify(tree));
+  // base_tree のないツリーは、ツリー全体の置き換え（記事以外もすべて消える）になるので通さない
+  assert.equal((await github(api(`${R}/git/trees`, { cookie, method: 'POST', body: { tree: [add('src/blog/my-post.mdx')] } }))).status, 403);
+  assert.equal((await github(trees([add('src/blog/my-post.mdx')], { base_tree: 'main' }))).status, 403);
+  assert.equal((await github(api(`${R}/git/trees`, { cookie, method: 'POST', body: { base_tree, tree: 'x' } }))).status, 403);
+  assert.equal(calls.length, 0);
 });
 
 test('期限切れ間近のトークンは中継せず 401 token_expired を返す', async () => {

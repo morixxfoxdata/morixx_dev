@@ -96,7 +96,10 @@ export class FakeGitHub {
     if (method === 'POST' && route === '/git/blobs') return ok({ sha: this.blob(body.encoding === 'base64' ? Buffer.from(body.content, 'base64') : Buffer.from(body.content)) }, 201);
     if (method === 'POST' && route === '/git/trees') {
       const files = { ...this.objects.get(body.base_tree).files };
-      for (const e of body.tree) files[e.path] = e.sha;
+      for (const e of body.tree) {
+        if (e.sha === null) delete files[e.path];
+        else files[e.path] = e.sha;
+      }
       return ok({ sha: this.put({ type: 'tree', files }) }, 201);
     }
     if (method === 'POST' && route === '/git/commits') return ok({ sha: this.put({ type: 'commit', tree: body.tree, parents: body.parents, message: body.message }) }, 201);

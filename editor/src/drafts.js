@@ -36,13 +36,15 @@ export async function listArticles(repo) {
 }
 
 // 開いた記事の基準。下書きブランチがあればその先端、なければ main の先端
+// onMain は main に記事があるか（削除のときに、main から消すか下書きブランチだけ消すかを分ける）
 export async function openArticle(repo, slug) {
-  const draftSha = await repo.getRef(draftBranch(slug));
-  const baseCommit = draftSha ?? (await repo.getRef(MAIN));
+  const [draftSha, mainSha] = await Promise.all([repo.getRef(draftBranch(slug)), repo.getRef(MAIN)]);
+  const baseCommit = draftSha ?? mainSha;
   const files = (await repo.listFiles((await repo.getCommit(baseCommit)).tree)).filter((f) => isArticleFile(slug, f.path));
   const entry = files.find((f) => f.path === articlePath(slug));
+  const onMain = draftSha ? (await repo.listFiles((await repo.getCommit(mainSha)).tree)).some((f) => f.path === articlePath(slug)) : Boolean(entry);
   return {
-    slug, baseCommit, branchExists: Boolean(draftSha),
+    slug, baseCommit, branchExists: Boolean(draftSha), onMain,
     // まだどこにもない記事（新規）は null。初回の保存で main の先端からブランチを作る
     baseText: entry ? decoder.decode(await repo.getBlob(entry.sha)) : null,
     files: Object.fromEntries(files.filter((f) => f !== entry).map((f) => [f.path, f.sha])),
