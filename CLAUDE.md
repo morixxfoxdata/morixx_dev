@@ -22,19 +22,20 @@ morixx.dev 技術ブログプロジェクトの開発ガイドライン
 - **スタイリング**: 未定 (Tailwind CSS推奨)
 - **ホスティング**: Netlify
 
-## ディレクトリ構成 (予定)
+## ディレクトリ構成
 
 ```
 morixx_dev/
 ├── src/
-│   ├── components/     # 再利用可能なUIコンポーネント
-│   ├── layouts/        # ページレイアウト
-│   ├── pages/          # ルーティング用ページ
-│   └── content/        # MDXブログ記事
-│       └── blog/       # ブログ記事 (.mdx)
-├── public/             # 静的アセット (画像など)
-├── astro.config.mjs    # Astro設定
-├── netlify.toml        # Netlify設定
+│   ├── blog/              # ブログ記事 (.mdx)
+│   ├── components/        # 再利用可能なUIコンポーネント
+│   ├── layouts/           # ページレイアウト
+│   ├── pages/             # ルーティング用ページ
+│   ├── styles/            # スタイル
+│   └── content.config.ts  # コンテンツコレクション定義 (frontmatterスキーマ)
+├── public/                # 静的アセット (画像など)
+├── astro.config.mjs       # Astro設定
+├── netlify.toml           # Netlify設定
 └── package.json
 ```
 
@@ -56,7 +57,7 @@ npm run preview
 
 ## ブログ記事の追加方法
 
-1. `src/content/blog/` に新しい `.mdx` ファイルを作成
+1. `src/blog/` に新しい `.mdx` ファイルを作成
 2. frontmatterにタイトル、日付、タグなどのメタデータを記載
 3. 本文をMarkdown/MDX形式で記述
 
