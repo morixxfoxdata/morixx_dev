@@ -112,7 +112,9 @@ export function Editor({ repo, slug, renderer, fields }) {
   // 公開の途中で再読み込みしたときは、デプロイの確認だけ続ける
   useEffect(() => {
     const p = savedPhase(slug);
-    if (p && ['deploying', 'verifying'].includes(p.kind)) watchDeploy(p.sha, p.title, p.action);
+    // 削除し終えた記事を開き直したとき（同じ slug で作り直すときを含む）は、前の削除の表示を残さない
+    if (p?.kind === 'deleted') setPhase(null);
+    else if (p && ['deploying', 'verifying'].includes(p.kind)) watchDeploy(p.sha, p.title, p.action);
     else if (p && ['committing', 'ci', 'merging'].includes(p.kind)) setPhase({ ...p, kind: 'failed', message: `前回の${p.action === 'delete' ? '削除' : '公開'}処理はページを閉じたため中断されました。もう一度押してください` });
   }, [slug]);
 

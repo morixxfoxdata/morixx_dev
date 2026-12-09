@@ -7,16 +7,17 @@ const SHA = '[0-9a-f]{40}';
 const REF = '(?:main|draft/[a-z0-9-]+)';
 const DRAFT = /^draft\/[a-z0-9-]+$/;
 const DRAFT_HEAD = new RegExp(`^${REPO.split('/')[0]}:draft/[a-z0-9-]+$`);
-// ツリーの作成は既存のツリーへの差分（base_tree）だけ。sha: null のファイル削除は、1つの記事の本文 src/blog/<slug>.mdx と
-// 画像 src/assets/<slug>/ の中のファイルだけ（ディレクトリごとの削除は通さない）
+// ツリーの作成は既存のツリーへの、ファイル（blob）単位の差分（base_tree）だけ。ディレクトリの置き換えや削除は通さない。
+// sha: null のファイル削除は、1つの記事の本文 src/blog/<slug>.mdx と画像 src/assets/<slug>/ の中のファイルだけ
 const DELETABLE = /^src\/(?:blog\/([a-z0-9-]+)\.mdx|assets\/([a-z0-9-]+)\/.+)$/;
 const plainPath = (p) => typeof p === 'string' && !p.split('/').some((seg) => ['', '.', '..'].includes(seg));
 const treeCheck = (b) => {
   if (!new RegExp(`^${SHA}$`).test(b?.base_tree) || !Array.isArray(b.tree)) return false;
   const slugs = new Set();
   for (const e of b.tree) {
-    if (e?.sha !== null) continue;
-    const m = e.type === 'blob' && plainPath(e.path) && e.path.match(DELETABLE);
+    if (e?.type !== 'blob') return false;
+    if (e.sha !== null) continue;
+    const m = plainPath(e.path) && e.path.match(DELETABLE);
     if (!m) return false;
     slugs.add(m[1] ?? m[2]);
   }

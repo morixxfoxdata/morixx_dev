@@ -167,6 +167,28 @@ try {
   check('一覧からも消えた', !(await page.locator('table').innerText()).includes(SLUG));
   check('削除の操作でもスクリプトエラーがない', errors.length === 0, errors.join(' | '));
 
+  // 6. 公開済みの記事には「記事を削除」があり、slug を打ち込むまで押せない。キャンセルすれば何も変わらない（本番の記事は消さない）
+  const PUBLISHED = 'hello-world';
+  const mainBeforeDialog = (await api('GET', '/git/ref/heads/main')).data.object.sha;
+  // 同じ slug を前に削除し終えた記録が残っていても、開き直せば消え、保存と公開を止めない
+  await page.evaluate((slug) => localStorage.setItem(`publish:${slug}`, JSON.stringify({ kind: 'deleted', action: 'delete', slug, sha: 'a'.repeat(40) })), PUBLISHED);
+  await page.goto(`${ORIGIN}/#/edit/${PUBLISHED}`);
+  await page.waitForSelector('.cm-editor');
+  check('削除し終えた記録は開き直すと消え、保存と公開は押せる', (await page.evaluate((slug) => localStorage.getItem(`publish:${slug}`), PUBLISHED)) === null && (await page.getByRole('button', { name: '下書き保存' }).isEnabled()) && (await page.getByRole('button', { name: '公開', exact: true }).isEnabled()));
+  check('公開済みの記事には「記事を削除」がある', (await page.getByRole('button', { name: '記事を削除' }).count()) === 1);
+  await page.getByRole('button', { name: '記事を削除' }).click();
+  const del = page.getByRole('dialog').getByRole('button', { name: '削除する' });
+  check('記事の削除も slug を打ち込む前は押せない', await del.isDisabled());
+  await page.locator('input[name="confirm-slug"]').fill(PUBLISHED.toUpperCase());
+  check('大文字にした slug では押せない', await del.isDisabled());
+  await page.locator('input[name="confirm-slug"]').fill(PUBLISHED);
+  check('slug を打ち込むと押せる', await del.isEnabled());
+  log(`dialog: ${(await page.getByRole('dialog').innerText()).replace(/\n+/g, ' / ')}`);
+  await page.screenshot({ path: `${OUT}/delete-article-dialog.png` });
+  await page.getByRole('dialog').getByRole('button', { name: 'キャンセル' }).click();
+  check('キャンセルすると main も下書きブランチも変わらない', (await page.getByRole('dialog').count()) === 0 && (await api('GET', '/git/ref/heads/main')).data.object.sha === mainBeforeDialog && (await api('GET', `/git/ref/heads/draft/${PUBLISHED}`)).status === 404);
+  check('記事の削除ダイアログでもスクリプトエラーがない', errors.length === 0, errors.join(' | '));
+
   // 許可リストにないユーザーのセッションは、本物の GitHub トークンを持っていても netlify dev 上の関数で 403 になる
   const stranger = `${SESSION_COOKIE}=${seal({ kind: 'app', uid: 1, login: 'someone-else', token: TOKEN, exp: Date.now() + 3600e3 })}`;
   const denied = [

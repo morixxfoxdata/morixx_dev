@@ -103,18 +103,30 @@ export async function deletionPlan(repo, slug, treeSha) {
 }
 
 // 公開済みの記事の削除。公開と同じく build を通したコミットのプルリクエストを main にマージする。
-// 下書きブランチに未公開の変更があっても、削除のコミットで置き換え、マージ後に消す
-export function deleteArticle(repo, { slug, title, target = MAIN, onPhase = () => {}, check = {}, attempts = 3 }) {
+// 下書きブランチに未公開の変更があっても、削除のコミットで置き換え、マージ後に消す。
+// 途中で失敗したら、下書きブランチを削除を始める前の状態に戻す（なかったなら消す）。他で保存されていたら触らない
+export async function deleteArticle(repo, { slug, title, target = MAIN, onPhase = () => {}, check = {}, attempts = 3 }) {
+  const branch = draftBranch(slug);
+  const before = await repo.getRef(branch);
+  const ours = new Set();
   let kept = [];
-  return land(repo, {
-    slug, target, onPhase, check, attempts,
-    message: `docs: 記事「${title || slug}」を削除`,
-    async changes({ targetCommit }) {
-      const plan = await deletionPlan(repo, slug, targetCommit.tree);
-      kept = plan.kept;
-      return plan.remove.map((path) => ({ path, sha: null }));
-    },
-  }).then((r) => ({ ...r, kept }));
+  try {
+    const r = await land(repo, {
+      slug, target, check, attempts,
+      onPhase: (p) => { if (p.kind === 'ci') ours.add(p.sha); onPhase(p); },
+      message: `docs: 記事「${title || slug}」を削除`,
+      async changes({ targetCommit }) {
+        const plan = await deletionPlan(repo, slug, targetCommit.tree);
+        kept = plan.kept;
+        return plan.remove.map((path) => ({ path, sha: null }));
+      },
+    });
+    return { ...r, kept };
+  } catch (e) {
+    const now = await repo.getRef(branch).catch(() => null);
+    if (ours.has(now)) await (before ? repo.updateRef(branch, before, true) : repo.deleteRef(branch)).catch(() => {});
+    throw e;
+  }
 }
 
 // Netlify のデプロイが ready になり、記事ページが 200 で（更新なら新しいタイトルで）返るまで待つ。

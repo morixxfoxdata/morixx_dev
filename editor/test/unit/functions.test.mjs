@@ -154,7 +154,7 @@ test('エディタの一覧・保存・公開（作り直しを含む）が送�
   for (const s of sent) assert.equal((await github(api(`${R}${s.path}`, { cookie, method: s.method, body: s.body }))).status, 200, `${s.method} ${s.path}`);
 });
 
-test('ツリーの作成は base_tree への差分だけ。ファイルの削除は1つの記事の src/blog/<slug>.mdx と src/assets/<slug>/ の中だけ通す', async () => {
+test('ツリーの作成は base_tree へのファイル単位の差分だけ。ファイルの削除は1つの記事の src/blog/<slug>.mdx と src/assets/<slug>/ の中だけ通す', async () => {
   const cookie = session(ALLOWED);
   const base_tree = 'b'.repeat(40);
   const del = (path, type = 'blob') => ({ path, mode: '100644', type, sha: null });
@@ -193,6 +193,11 @@ test('ツリーの作成は base_tree への差分だけ。ファイルの削除
     [del('src/assets/my-post//a.png')],
     [del('src/assets/../pages/index.astro')],
     [{ path: 'src/assets/my-post/a.png', sha: null }],
+    // ディレクトリを別のツリーで置き換えると、中のファイルが消える
+    [{ path: 'src/pages', mode: '040000', type: 'tree', sha: 'c'.repeat(40) }],
+    [{ path: 'src/blog', mode: '040000', type: 'tree', sha: 'c'.repeat(40) }],
+    [add('src/blog/x.mdx'), { path: 'src/assets/my-post', mode: '040000', type: 'tree', sha: 'c'.repeat(40) }],
+    [{ path: 'src/blog/x', mode: '160000', type: 'commit', sha: 'c'.repeat(40) }],
     // 2つの記事をまとめて消す
     [del('src/blog/my-post.mdx'), del('src/blog/other.mdx')],
     [del('src/blog/my-post.mdx'), del('src/assets/other/a.png')],

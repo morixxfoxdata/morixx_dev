@@ -258,6 +258,30 @@ test('削除: build チェックが失敗したら main は動かさず、記事
   await assert.rejects(deleteRecorded(repo).run, (e) => e.kind === 'ci');
   assert.equal(gh.refs.get('main'), mainBefore);
   assert.ok(gh.filesOf('main')['src/blog/x.mdx']);
+  // 削除のコミットを置いた下書きブランチは消し、開き直すと公開版が出る
+  assert.equal(gh.refs.has('draft/x'), false);
+  assert.equal((await openArticle(repo, 'x')).baseText, NEW);
+});
+
+test('削除: マージを拒否されたら、未公開の下書きブランチを削除の前の状態に戻す', async () => {
+  const { gh, repo } = await publishedArticle();
+  await saveDraft(repo, await openArticle(repo, 'x'), `${NEW}未公開の追記\n`, [], '新記事');
+  const draftBefore = gh.refs.get('draft/x');
+  const mainBefore = gh.refs.get('main');
+  gh.intercept = (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Pull Request is not mergeable' } };
+  await assert.rejects(deleteRecorded(repo).run, (e) => e.kind === 'refused');
+  assert.equal(gh.refs.get('main'), mainBefore);
+  assert.equal(gh.refs.get('draft/x'), draftBefore);
+  assert.equal((await openArticle(repo, 'x')).baseText, `${NEW}未公開の追記\n`);
+});
+
+test('削除: 失敗したときに下書きブランチが他で保存されていたら、そのまま残す', async () => {
+  const { gh, repo } = await publishedArticle();
+  let theirs;
+  gh.onCheckPoll = () => { theirs ??= gh.commitDirect('draft/x', { 'src/blog/x.mdx': `${NEW}別タブ\n` }); };
+  await assert.rejects(deleteRecorded(repo).run, (e) => e.status === 409);
+  assert.equal(gh.refs.get('draft/x'), theirs);
+  assert.ok(gh.filesOf('main')['src/blog/x.mdx']);
 });
 
 test('削除: main に記事がなければ何もしない', async () => {
