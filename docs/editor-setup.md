@@ -32,7 +32,7 @@
 
    Account permissions はすべて「No access」のまま。
 
-   作成後に権限を足したときは、App の設定で保存したあと、インストール先（Settings → Applications → Installed GitHub Apps → この App）に出る権限の更新の要求を承認する。承認するまで、新しい権限を使う API は `Resource not accessible by integration` で拒否される。
+   作成後に権限を足したときは、App の設定で保存したあと、GitHub から届く権限の更新の要求を承認する（インストール先は Settings → Integrations の Applications → Installed GitHub Apps → この App の Configure）。承認するまで App は元の権限のままで、新しい権限を使う API は `Resource not accessible by integration` で拒否される。
 
 4. **Where can this GitHub App be installed?** は「**Only on this account**」を選ぶ。
 5. 「Create GitHub App」を押す。
