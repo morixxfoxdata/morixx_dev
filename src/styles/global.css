@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* エディタ（editor/）のソースはブログの CSS に含めない */
+@source not "../../editor";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Typography for prose content */

@@ -1,0 +1,56 @@
+---
+title: "コードと記法の一致確認"
+description: "コードブロック、表、引用などを本番と比べる"
+pubDate: 2026-12-02
+tags: []
+draft: false
+---
+import LinkCard from '../components/LinkCard.astro'
+
+## コードブロック
+
+```ts title="example.ts"
+// 型付きの例
+export function greet(name: string): string {
+  return `こんにちは、${name}さん。とても長い行が折り返されるかどうかを確かめるため、この行はわざと長くしてあります。`;
+}
+```
+
+```
+言語指定なし <tag> & "quote"
+```
+
+```diff
+- 削除
++ 追加
+```
+
+インラインの `const x = 1` と "引用符" -- ダッシュ --- と... 三点。
+
+## 表とリスト
+
+| 列A | 列B |
+| :-- | --: |
+| 1 | **2** |
+
+- [x] 完了
+- [ ] 未完了
+
+1. 一つ目
+2. 二つ目
+   - 入れ子
+
+> 引用文。
+> 二行目。
+
+~~取り消し~~ と https://example.com の自動リンク、[リンク](https://example.com "タイトル")。
+
+---
+
+### 見出し
+
+### 見出し
+
+#### 深い見出し <br/> の後
+
+<LinkCard url="https://example.com" title="import 付き" />

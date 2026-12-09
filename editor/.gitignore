@@ -1,0 +1,8 @@
+node_modules/
+dist/
+test-results/
+.blog-dist/
+.netlify/
+public/_astro/
+preview.html
+.env
