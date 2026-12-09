@@ -26,9 +26,12 @@ function Field({ field, value, path, onInput, onPickImage }) {
   }
 }
 
+// スマートフォン幅では本文を先に見せるため、最初は畳んでおく
+const openInitially = !matchMedia('(max-width: 767px)').matches;
+
 export function FrontmatterForm({ fields, values, onInput, onPickImage }) {
   return (
-    <details class="frontmatter" open>
+    <details class="frontmatter" open={openInitially}>
       <summary>記事情報（frontmatter）</summary>
       <div class="fields">
         {fields.map((f) => (f.kind === 'object'

@@ -37,7 +37,7 @@ th { font-size: 12px; color: var(--muted); font-weight: 500; }
 .state-building, .state-enqueued, .state-uploading, .state-processing, .phase-deploying .badge, .phase-verifying .badge { background: #dbeafe; color: #1e40af; }
 .state-error, .state-rejected, .phase-failed .badge { background: #fee2e2; color: #991b1b; }
 
-.editor { display: grid; grid-template-rows: auto auto auto auto minmax(0, 1fr); height: 100vh; }
+.editor { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .toolbar .back { text-decoration: none; }
 .doc-title { display: flex; gap: 8px; align-items: center; min-width: 0; }
@@ -51,7 +51,7 @@ th { font-size: 12px; color: var(--muted); font-weight: 500; }
 .status-conflict, .status-invalid, .status-error { background: #fef2f2; color: #991b1b; }
 .tabs { display: none; }
 
-.workspace { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; position: relative; }
+.workspace { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; position: relative; }
 .edit-pane { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-right: 1px solid var(--border); }
 .source { flex: 1; min-height: 320px; display: flex; }
 .source .cm-editor { flex: 1; font-size: 14px; }
