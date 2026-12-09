@@ -19,7 +19,7 @@ morixx.dev 技術ブログプロジェクトの開発ガイドライン
 
 - **フレームワーク**: Astro (コンテンツ重視の静的サイト生成)
 - **コンテンツフォーマット**: MDX (Markdown + JSX)
-- **スタイリング**: 未定 (Tailwind CSS推奨)
+- **スタイリング**: Tailwind CSS 4 (`@tailwindcss/vite`、`src/styles/global.css`)
 - **ホスティング**: Netlify
 
 ## ディレクトリ構成
@@ -63,14 +63,31 @@ npm run preview
 
 ### frontmatter例
 
+スキーマの正は `src/content.config.ts`。
+
 ```yaml
 ---
-title: "記事タイトル"
-description: "記事の説明"
-pubDate: 2026-01-21
-tags: ["astro", "blog"]
-draft: false
+title: "記事タイトル"              # 必須
+description: "記事の説明"          # 必須
+pubDate: 2026-01-21                # 必須
+updatedDate: 2026-02-01            # 任意。記事ページに「更新」日として表示
+author: "morixx"                   # 任意。既定値 "morixx"
+image:                             # 任意。OGP画像として使用
+  url: "/images/example.png"
+  alt: "画像の説明"
+tags: ["astro", "blog"]            # 任意。既定値 []
+draft: false                       # 任意。既定値 false。trueなら本番ビルドで非表示（開発時は表示）
 ---
+```
+
+### MDXコンポーネントの使い方
+
+コンポーネントは記事ごとにimportして使う。
+
+```mdx
+import LinkCard from '../components/LinkCard.astro'
+
+<LinkCard url="https://example.com" title="リンクのタイトル" />
 ```
 
 ## デプロイフロー
