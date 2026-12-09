@@ -1,0 +1,112 @@
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import github from '../../netlify/functions/github.mjs';
+import deployStatus from '../../netlify/functions/deploy-status.mjs';
+import auth from '../../netlify/functions/auth.mjs';
+import oauthApp from '../../netlify/functions/oauth-app.mjs';
+import { seal, SESSION_COOKIE, unseal } from '../../netlify/lib/session.mjs';
+
+const ALLOWED = 1001;
+const OTHER = 2002;
+const R = '/api/github/repos/morixxfoxdata/morixx_dev';
+let calls;
+let realFetch;
+
+beforeEach(() => {
+  process.env.SESSION_SECRET = randomBytes(32).toString('hex');
+  process.env.ALLOWED_GITHUB_USER_ID = String(ALLOWED);
+  process.env.NETLIFY_SITE_ID = 'site';
+  process.env.NETLIFY_TOKEN = 'netlify-token';
+  calls = [];
+  realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('login/oauth/access_token')) return Response.json({ access_token: 'new-token', expires_in: 28800, refresh_token: 'new-refresh', refresh_token_expires_in: 15897600 });
+    if (String(url).endsWith('/user')) return Response.json({ id: OTHER, login: 'someone-else' });
+    return Response.json({ ok: true });
+  };
+});
+afterEach(() => { globalThis.fetch = realFetch; });
+
+const session = (uid, extra = {}) => `${SESSION_COOKIE}=${seal({ kind: 'app', uid, login: 'u', token: `token-${uid}`, exp: Date.now() + 3600e3, refresh: 'r', refreshExp: Date.now() + 86400e3, ...extra })}`;
+const req = (path, { cookie, method = 'GET', body, headers = {} } = {}) => new Request(`http://localhost:8888${path}`, { method, body: body && JSON.stringify(body), headers: { ...(cookie ? { cookie } : {}), ...headers } });
+
+test('許可ユーザー以外のセッションは中継で 403 になり、GitHub には何も送らない', async () => {
+  const res = await github(req(`${R}/git/ref/heads/main`, { cookie: session(OTHER) }));
+  assert.equal(res.status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test('許可ユーザー以外は書き込み系でも 403', async () => {
+  const res = await github(req(`${R}/git/refs/heads/draft/x`, { cookie: session(OTHER), method: 'PATCH', body: { sha: 'a'.repeat(40), force: false }, headers: { 'x-editor': '1' } }));
+  assert.equal(res.status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test('許可ユーザー以外はデプロイ状況も 403', async () => {
+  const res = await deployStatus(req('/api/deploy-status', { cookie: session(OTHER) }));
+  assert.equal(res.status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test('セッションなし、改ざんされたセッションは 401', async () => {
+  assert.equal((await github(req(`${R}/git/ref/heads/main`))).status, 401);
+  const forged = `${SESSION_COOKIE}=${seal({ uid: ALLOWED, token: 't' }).slice(0, -4)}AAAA`;
+  assert.equal((await github(req(`${R}/git/ref/heads/main`, { cookie: forged }))).status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test('許可ユーザーはトークン付きで GitHub に中継される', async () => {
+  const res = await github(req(`${R}/git/ref/heads/main`, { cookie: session(ALLOWED) }));
+  assert.equal(res.status, 200);
+  assert.equal(calls[0].url, 'https://api.github.com/repos/morixxfoxdata/morixx_dev/git/ref/heads/main');
+  assert.equal(calls[0].init.headers.Authorization, `Bearer token-${ALLOWED}`);
+});
+
+test('許可ユーザーでも許可リスト外の API は 403', async () => {
+  const cookie = session(ALLOWED);
+  const w = { cookie, headers: { 'x-editor': '1' } };
+  const denied = [
+    req('/api/github/repos/someone/else/git/ref/heads/main', { cookie }),
+    req('/api/github/user/repos', { cookie }),
+    req(`${R}/git/refs/heads/main`, { ...w, method: 'DELETE' }),
+    req(`${R}/git/refs/heads/main`, { ...w, method: 'PATCH', body: { sha: 'a'.repeat(40), force: true } }),
+    req(`${R}/git/refs`, { ...w, method: 'POST', body: { ref: 'refs/heads/main', sha: 'a'.repeat(40) } }),
+    req(`${R}/git/refs/heads/draft/x`, { cookie, method: 'DELETE' }),
+  ];
+  for (const r of denied) assert.equal((await github(r)).status, 403, `${r.method} ${r.url}`);
+  assert.equal(calls.length, 0);
+});
+
+test('期限切れ間近のトークンは中継せず 401 token_expired を返す', async () => {
+  const res = await github(req(`${R}/git/ref/heads/main`, { cookie: session(ALLOWED, { exp: Date.now() + 1000 }) }));
+  assert.equal(res.status, 401);
+  assert.equal((await res.json()).error, 'token_expired');
+});
+
+test('セッション確認でトークンを更新し、新しいクッキーを返す', async () => {
+  const res = await auth(req('/api/auth/session', { cookie: session(ALLOWED, { exp: Date.now() + 60e3 }) }));
+  assert.equal(res.status, 200);
+  const value = res.headers.get('set-cookie').match(new RegExp(`${SESSION_COOKIE}=([^;]+)`))[1];
+  assert.equal(unseal(value).token, 'new-token');
+  assert.equal(JSON.parse(calls[0].init.body).grant_type, 'refresh_token');
+});
+
+for (const [name, handler, login, callback] of [['GitHub App', auth, '/api/auth/login', '/api/auth/callback'], ['OAuth App', oauthApp, '/api/auth/oauth-app/login', '/api/auth/oauth-app/callback']]) {
+  test(`${name}: 許可ユーザー以外がログインしてもセッションを発行しない`, async () => {
+    const start = await handler(req(login));
+    assert.equal(start.status, 302);
+    const state = new URL(start.headers.get('location')).searchParams.get('state');
+    const stateCookie = start.headers.get('set-cookie').split(';')[0];
+    const res = await handler(req(`${callback}?code=c&state=${state}`, { cookie: stateCookie }));
+    assert.equal(res.status, 403);
+    assert.ok(!(res.headers.get('set-cookie') ?? '').includes(`${SESSION_COOKIE}=`));
+  });
+
+  test(`${name}: state が一致しないコールバックは拒否する`, async () => {
+    const res = await handler(req(`${callback}?code=c&state=x`, { cookie: 'ed_state_x=y' }));
+    assert.equal(res.status, 400);
+    assert.equal(calls.length, 0);
+  });
+}
