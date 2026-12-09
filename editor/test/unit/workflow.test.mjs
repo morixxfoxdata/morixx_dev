@@ -120,21 +120,23 @@ test('公開: CI 待ちの間に main が進んだら、新しい先端の上で
 });
 
 // ルール違反、権限不足、マージの拒否は作り直しても直らないので、1回で止めて原因を示す
-for (const [name, intercept, kind, says] of [
-  ['ruleset がマージを拒否した', (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Repository rule violations found\n\nAt least 1 approving review is required by reviewers with write access.\n\n' } }, 'rule', 'approving review'],
-  ['App に Pull requests の権限がない', (m, route) => m === 'POST' && route === '/pulls' && { status: 403, data: { message: 'Resource not accessible by integration' } }, 'permission', 'Pull requests'],
-  ['GitHub がマージを拒否した', (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Pull Request is not mergeable' } }, 'refused', 'not mergeable'],
+for (const [name, intercept, kind, says, merges] of [
+  ['ruleset がマージを拒否した', (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Repository rule violations found\n\nAt least 1 approving review is required by reviewers with write access.\n\n' } }, 'rule', 'approving review', 1],
+  ['App に Pull requests の権限がない', (m, route) => m === 'POST' && route === '/pulls' && { status: 403, data: { message: 'Resource not accessible by integration' } }, 'permission', 'Pull requests', 0],
+  ['GitHub がマージを拒否した', (m, route) => m === 'PUT' && route.endsWith('/merge') && { status: 405, data: { message: 'Pull Request is not mergeable' } }, 'refused', 'not mergeable', 1],
 ]) {
   test(`公開: ${name}ときは、やり直さずに止め、main は動かさない`, async () => {
     const { gh, repo } = await savedNewArticle();
     ciPasses(gh);
     gh.intercept = intercept;
+    gh.requests = [];
     const mainBefore = gh.refs.get('main');
     const { run, phases } = await publishRecorded(repo);
     await assert.rejects(run, (e) => e.kind === kind && e.message.includes(says));
     assert.equal(gh.refs.get('main'), mainBefore);
     assert.deepEqual(phases, ['committing', 'ci', 'merging']);
     assert.equal(gh.requests.filter((r) => r === 'POST /git/commits').length, 1);
+    assert.equal(gh.requests.filter((r) => r.endsWith('/merge')).length, merges);
     assert.ok(gh.refs.has(draftBranch('x')));
   });
 }

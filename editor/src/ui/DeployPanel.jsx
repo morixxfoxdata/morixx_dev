@@ -33,7 +33,7 @@ export function DeployPanel({ phase }) {
           <span class="phase-detail">
             {phase.kind === 'committing' && '公開用のコミットを作っています'}
             {phase.kind === 'ci' && 'GitHub Actions のビルド検査を待っています'}
-            {phase.kind === 'merging' && 'main を更新しています'}
+            {phase.kind === 'merging' && 'プルリクエストを main にマージしています'}
             {phase.kind === 'deploying' && `Netlify でビルドしています（${STATE_JA[phase.deployState] ?? phase.deployState}）`}
             {phase.kind === 'verifying' && '記事ページの配信を確認しています'}
             {phase.kind === 'published' && <a href={`${SITE_URL}/blog/${phase.slug}/`} target="_blank" rel="noreferrer">{`${SITE_URL}/blog/${phase.slug}/`}</a>}
