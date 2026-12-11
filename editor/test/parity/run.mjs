@@ -17,7 +17,7 @@ const REPO = path.join(EDITOR, '..');
 const OUT = path.join(EDITOR, 'test-results/parity');
 const SITE = path.join(OUT, 'site');
 const WIDTHS = [1280, 375];
-const IMAGES = { 'parity-image/wide.png': [1200, 500, [40, 120, 200]], 'parity-image/small.png': [64, 48, [200, 80, 30]], 'parity-image/tall.png': [300, 900, [30, 160, 90]] };
+const IMAGES = { 'parity-image/wide.png': [1200, 500, [40, 120, 200]], 'parity-image/small.png': [64, 48, [200, 80, 30]], 'parity-image/tall.png': [300, 900, [30, 160, 90]], 'parity-image/screen-shot-2026-01-02.png': [800, 450, [120, 60, 160]] };
 
 // 本番と同じソースの複製に fixtures を足し、下書きも公開扱いにしてビルドする
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -30,6 +30,17 @@ for (const [rel, [width, height, [r, g, b]]] of Object.entries(IMAGES)) {
   const file = path.join(SITE, 'src/assets', rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   await sharp({ create: { width, height, channels: 3, background: { r, g, b } } }).png().toFile(file);
+}
+// 本番の記事の画像も含め、src/assets の全画像をプレビューに渡し、本番の webp にも同じバイトを返す
+const ASSETS = path.join(SITE, 'src/assets');
+const assetFiles = fs.readdirSync(ASSETS, { recursive: true }).filter((rel) => /\.(png|jpe?g|webp|gif)$/i.test(rel));
+const previewImages = {};
+const byBasename = new Map();
+for (const rel of assetFiles) {
+  const { width, height } = await sharp(path.join(ASSETS, rel)).metadata();
+  previewImages[`src/assets/${rel}`] = { url: `/assets/${rel}`, width, height };
+  const base = path.basename(rel).replace(/\.[^.]+$/, '');
+  byBasename.set(base, byBasename.has(base) ? null : rel);
 }
 const articles = fs.readdirSync(path.join(SITE, 'src/blog')).filter((f) => f.endsWith('.mdx')).map((f) => {
   const file = path.join(SITE, 'src/blog', f);
@@ -58,12 +69,16 @@ const prevServer = await serve(4511, [path.join(EDITOR, 'dist'), path.join(SITE,
 const fav = new PNG({ width: 32, height: 32 });
 for (let i = 0; i < fav.data.length; i += 4) fav.data.set([220, 80, 30, 255], i);
 const FAVICON = PNG.sync.write(fav);
-const imageBytes = (name) => fs.readFileSync(path.join(SITE, 'src/assets/parity-image', `${name}.png`));
+const imageBytes = (base) => {
+  const rel = byBasename.get(base);
+  if (!rel) throw new Error(`本番の画像 ${base} に対応する src/assets のファイルが${rel === null ? '複数あります' : 'ありません'}`);
+  return fs.readFileSync(path.join(ASSETS, rel));
+};
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const newContext = async (width) => {
   const ctx = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: 1, colorScheme: 'light' });
   await ctx.route(/google\.com\/s2\/favicons/, (r) => r.fulfill({ status: 200, contentType: 'image/png', body: FAVICON }));
-  await ctx.route(/\/_astro\/([a-z]+)\.[^/]+\.webp$/, (r) => r.fulfill({ status: 200, contentType: 'image/png', body: imageBytes(r.request().url().match(/\/_astro\/([a-z]+)\./)[1]) }));
+  await ctx.route(/\/_astro\/[^/]+\.webp$/, (r) => r.fulfill({ status: 200, body: imageBytes(r.request().url().match(/\/_astro\/(.+)\.[^./]+\.webp$/)[1]) }));
   return ctx;
 };
 const ready = (page) => page.waitForFunction(() => {
@@ -71,7 +86,6 @@ const ready = (page) => page.waitForFunction(() => {
   return a?.querySelector('h1') && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete && i.naturalWidth > 0);
 }, null, { timeout: 30000, polling: 50 }).then(() => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
 
-const previewImages = Object.fromEntries(Object.entries(IMAGES).map(([rel, [width, height]]) => [`src/assets/${rel}`, { url: `/assets/${rel}`, width, height }]));
 const normalize = (html, urls) => urls.reduce((h, u) => h.replaceAll(`src="${u}"`, 'src="IMG"'), html.replace(/src="\/_astro\/[^"]+\.webp"/g, 'src="IMG"'));
 
 async function shoot(ctx, url, setup) {
